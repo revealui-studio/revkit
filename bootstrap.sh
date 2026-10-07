@@ -593,7 +593,6 @@ fi
 if [ -z "${REVEALFLEET_ROOT:-}" ] && type rfg_resolve_fleet_root >/dev/null 2>&1; then
   REVEALFLEET_ROOT="$(rfg_resolve_fleet_root || true)"
 fi
-: "${REVFLEET_ROOT:=${REVEALFLEET_ROOT:-}}"
 REVCON_LINK_SH="${REVEALFLEET_ROOT:-}/revcon/link.sh"
 
 if [ ! -f "$REVCON_LINK_SH" ]; then
@@ -621,7 +620,7 @@ else
     case "$rest" in
       *:*) mode="${rest#*:}" ;;
     esac
-    target_dir="${REVEALFLEET_ROOT:-$REVFLEET_ROOT}/$repo"
+    target_dir="${REVEALFLEET_ROOT:-}/$repo"
     if [ ! -d "$target_dir" ]; then
       printf '  [skip] %s not found at %s\n' "$repo" "$target_dir"
       continue
