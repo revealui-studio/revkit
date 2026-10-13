@@ -7,18 +7,11 @@
 # tab-completion over ~/revealfleet/* repos. See docs/rfc-launcher.md.
 
 rfc() {
-  local impl
-  if command -v rfc.sh >/dev/null 2>&1; then
-    impl="$(command -v rfc.sh)"
-  elif [ -x /usr/local/bin/rfc.sh ]; then
-    impl=/usr/local/bin/rfc.sh
-  elif [ -x "$HOME/.local/bin/rfc.sh" ]; then
-    impl="$HOME/.local/bin/rfc.sh"
-  else
-    echo "rfc: rfc.sh not installed — run bootstrap.sh" >&2
+  if [ ! -x /usr/local/bin/rfc.sh ]; then
+    echo "rfc: accepted runtime launcher absent; reviewed RevKit runtime bootstrap required" >&2
     return 1
   fi
-  "$impl" "$@"
+  /usr/local/bin/rfc.sh "$@"
 }
 
 # Muscle-memory aliases — rfc is the single canonical launcher. If you have

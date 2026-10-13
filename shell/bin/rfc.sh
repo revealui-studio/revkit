@@ -32,6 +32,30 @@
 
 set -euo pipefail
 
+# Enter the kernel principal boundary before fleet libraries, Git synchronization,
+# operator binary resolution or any vault lookup. No environment bypass.
+_revealfleet_self="$(readlink -f "${BASH_SOURCE[0]}")"
+_revealfleet_here="$(dirname "$_revealfleet_self")"
+_revealfleet_runtime=""
+for _revealfleet_candidate in \
+  "$_revealfleet_here/../lib/agent-runtime.py" \
+  "$(dirname "$_revealfleet_here")/lib/revkit/agent-runtime.py"
+do
+  if [ -f "$_revealfleet_candidate" ]; then
+    _revealfleet_runtime="$_revealfleet_candidate"
+    break
+  fi
+done
+if [ -z "$_revealfleet_runtime" ]; then
+  echo "revealfleet_agent_runtime_denied: maintained bootstrap policy required" >&2
+  exit 1
+fi
+if ! /usr/bin/python3 -I "$_revealfleet_runtime" verify claude "$_revealfleet_self" >/dev/null 2>&1; then
+  # Replace this operator process; a child exit code cannot authorize resuming
+  # the original operator shell or loading its credentials.
+  exec /usr/bin/python3 -I "$_revealfleet_runtime" guard claude "$_revealfleet_self" "$@"
+fi
+
 _load_fleet_root_lib() {
   local here f
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
@@ -110,12 +134,7 @@ load_mcp() {
 }
 
 resolve_claude() {
-  if command -v claude >/dev/null 2>&1; then command -v claude; return 0; fi
-  local c
-  for c in "$HOME/.local/bin.override/claude" "$HOME/.local/bin/claude"; do
-    [ -x "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
 # Integration base for new worktrees: origin/test when present, else origin/main.

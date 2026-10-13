@@ -29,6 +29,10 @@ command -v revvault >/dev/null 2>&1 || die "revvault required"
 command -v curl >/dev/null 2>&1 || die "curl required"
 command -v python3 >/dev/null 2>&1 || die "python3 required"
 
+# A new coding principal has no operator vault to adopt. The maintained vault
+# initializer creates its own identity/store and preserves them on repeats.
+revvault init >/dev/null || die "private vault initialization failed"
+
 echo "RevealUI MCP device mint (Level 1 data plane)"
 echo "  api_base=$API_BASE"
 echo "  device_id=$DEVICE_ID"
@@ -106,4 +110,9 @@ echo "Stored device token in revvault: $VAULT_PATH"
 echo "  expiresAt=${EXPIRES:-unknown}"
 echo "  role=${ROLE:-unknown}"
 echo
-echo "Next: rfg smoke && rfg revealui"
+case "${USER:-}" in
+  revealfleet-codex) echo "Next: rfx smoke && rfx revealui" ;;
+  revealfleet-claude) echo "Next: rfc smoke && rfc revealui" ;;
+  revealfleet-grok) echo "Next: rfg smoke && rfg revealui" ;;
+  *) echo "Next: use the same agent launcher to run smoke, then launch revealui." ;;
+esac

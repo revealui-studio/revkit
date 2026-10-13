@@ -12,10 +12,53 @@
 
 set -euo pipefail
 
+# Principal provisioning is an exclusive maintained bootstrap mode. It must
+# precede operator installation, shell changes and personal-store attachment.
+REVEALFLEET_BOOTSTRAP_SOURCE="$(cd "$(dirname "$0")" && pwd)"
+if [ "${1:-}" = "--agent-updates-policy" ] && [ "$#" -eq 3 ]; then
+  exec /usr/bin/python3 -I /usr/local/lib/revkit/agent-runtime.py updates-policy "$2" "$3"
+fi
+if [ "${1:-}" = "--agent-updates-run" ] && [ "$#" -eq 1 ]; then
+  exec /usr/bin/python3 -I /usr/local/lib/revkit/agent-runtime.py updates-run
+fi
+if [ "${1:-}" = "--agent-updates-status" ] && [ "$#" -eq 1 ]; then
+  exec /usr/bin/python3 -I /usr/local/lib/revkit/agent-runtime.py updates-status
+fi
+if [ "${1:-}" = "--agent-vendor-rollback" ] && [ "$#" -eq 2 ]; then
+  exec /usr/bin/python3 -I /usr/local/lib/revkit/agent-runtime.py vendor-rollback "$2"
+fi
+if [ "${1:-}" = "--agent-runtime-prepare-plan" ] && [ "$#" -eq 7 ]; then
+  exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" prepare-plan "$2" "$3" "$4" "$5" "$6" "$7"
+fi
+if [ "${1:-}" = "--agent-runtime-prepare" ] && [ "$#" -eq 3 ]; then
+  exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" prepare "$2" "$3"
+fi
+if [ "${1:-}" = "--agent-runtime-plan" ] && [ "$#" -eq 1 ]; then
+  exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" plan
+fi
+if [ "${1:-}" = "--agent-artifact-plan" ] && [ "$#" -eq 2 ]; then
+  exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" artifact-plan "$2"
+fi
+if [ "${1:-}" = "--agent-runtime-policy" ] || [ "${1:-}" = "--agent-checkout-policy" ]; then
+  REVEALFLEET_BOOTSTRAP_OPERATION=provision
+  [ "$1" != --agent-checkout-policy ] || REVEALFLEET_BOOTSTRAP_OPERATION=checkout-provision
+  if [ "$REVEALFLEET_BOOTSTRAP_OPERATION" = checkout-provision ] && [ "$#" -eq 4 ] && [ "$3" = --request-sha256 ]; then
+    exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" checkout-provision "$2" --request-sha256 "$4"
+  elif [ "$#" -eq 2 ]; then
+    exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" "$REVEALFLEET_BOOTSTRAP_OPERATION" "$2"
+  elif [ "$#" -eq 3 ] && [ "$3" = "--dry-run" ]; then
+    exec /usr/bin/python3 -I "$REVEALFLEET_BOOTSTRAP_SOURCE/shell/lib/agent-runtime.py" "$REVEALFLEET_BOOTSTRAP_OPERATION" "$2" --dry-run
+  fi
+  echo "revealfleet_agent_runtime_denied: invalid bootstrap arguments" >&2
+  exit 1
+fi
+
 DRY_RUN=0
+CLAUDE_SETUP=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --vendor-claude-setup) CLAUDE_SETUP=1 ;;
     *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 1 ;;
   esac
 done
@@ -82,6 +125,13 @@ _installed=0
 for script in "$SCRIPT_DIR/shell/bin/"*.sh; do
   [ -f "$script" ] || continue
   name="$(basename "$script")"
+  case "$name" in
+    rfc.sh|rfx.sh|rfg.sh)
+      if [ -e /etc/revealfleet/agents/runtime.json ]; then
+        printf '  [bound-runtime] %s; reviewed runtime provisioning owns this file\n' "$name"
+        continue
+      fi ;;
+  esac
   # Skip WSL-only helpers on non-WSL platforms.
   case "$name" in
     mount-sandbox-drive.sh | sandbox-services.sh | sandbox-validate.sh | wsl-status.sh)
@@ -116,6 +166,12 @@ for script in "$SCRIPT_DIR/shell/bin/"*.sh; do
 done
 printf '  %d helper(s) installed.\n' "$_installed"
 
+# Converge historical user-owned source-tree short commands on the maintained
+# installed launchers. This updates command links only; runtime admission still
+# requires accepted root provisioning. Custom command collisions fail closed.
+echo "[1a] Installing maintained agent command links..."
+run /usr/bin/python3 -I "$SCRIPT_DIR/shell/lib/agent-runtime.py" commands
+
 # GAP-351: the untracked tmux launcher lived at ~/.local/bin/revealui (no
 # .sh suffix) and still pointed at ~/projects. Always overwrite that PATH
 # name with the tracked retire shim so muscle memory cannot start tmux.
@@ -143,9 +199,13 @@ elif [ "$DRY_RUN" -eq 0 ]; then
   mkdir -p "$LIBS_DIR"
 fi
 _lib_n=0
-for lib in "$SCRIPT_DIR/shell/lib/"*.sh; do
+for lib in "$SCRIPT_DIR/shell/lib/"*.sh "$SCRIPT_DIR/shell/lib/"*.py; do
   [ -f "$lib" ] || continue
   name="$(basename "$lib")"
+  if [ "$name" = agent-runtime.py ] && [ -e /etc/revealfleet/agents/runtime.json ]; then
+    printf '  [bound-runtime] %s; reviewed runtime provisioning owns this file\n' "$name"
+    continue
+  fi
   if revkit_is_macos; then
     run cp "$lib" "$LIBS_DIR/$name"
   else
@@ -222,9 +282,13 @@ if [ "$DRY_RUN" -eq 0 ]; then
     sudo mkdir -p "$_lib_dest"
   fi
 fi
-for lib in "$SCRIPT_DIR/shell/lib/"*.sh; do
+for lib in "$SCRIPT_DIR/shell/lib/"*.sh "$SCRIPT_DIR/shell/lib/"*.py; do
   [ -f "$lib" ] || continue
   name="$(basename "$lib")"
+  if [ "$name" = agent-runtime.py ] && [ -e /etc/revealfleet/agents/runtime.json ]; then
+    printf '  [bound-runtime] %s; reviewed runtime provisioning owns this file\n' "$name"
+    continue
+  fi
   if revkit_is_macos; then
     run cp "$lib" "$_lib_dest/$name"
     run chmod 644 "$_lib_dest/$name"
@@ -458,6 +522,8 @@ else
   echo "[6] Sandbox directories — skipped (not WSL)"
 fi
 
+# Vendor maintenance is explicit compatibility setup, never the fleet default.
+if [ "$CLAUDE_SETUP" -eq 1 ]; then
 # ---------------------------------------------------------------------------
 # Step 7: Claude global config (~/.claude) via the claude-config repo
 # ---------------------------------------------------------------------------
@@ -638,6 +704,10 @@ else
     fi
   done
   echo "  Done."
+fi
+
+else
+  echo "[7-9] RevealUI native default; Claude compatibility setup skipped."
 fi
 
 # ---------------------------------------------------------------------------

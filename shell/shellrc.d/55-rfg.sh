@@ -6,20 +6,11 @@
 # See docs/rfg-launcher.md.
 
 rfg() {
-  local impl
-  if command -v rfg.sh >/dev/null 2>&1; then
-    impl="$(command -v rfg.sh)"
-  elif [ -x /usr/local/bin/rfg.sh ]; then
-    impl=/usr/local/bin/rfg.sh
-  elif [ -x "$HOME/.local/bin/rfg.sh" ]; then
-    impl="$HOME/.local/bin/rfg.sh"
-  elif [ -n "${REVEALUI_ROOT:-}" ] && [ -x "$REVEALUI_ROOT/shell/bin/rfg.sh" ]; then
-    impl="$REVEALUI_ROOT/shell/bin/rfg.sh"
-  else
-    echo "rfg: rfg.sh not installed — re-run revkit bootstrap.sh or: ln -s \$REVEALFLEET_ROOT/revkit/shell/bin/rfg.sh ~/.local/bin/rfg.sh" >&2
+  if [ ! -x /usr/local/bin/rfg.sh ]; then
+    echo "rfg: accepted runtime launcher absent; reviewed RevKit runtime bootstrap required" >&2
     return 1
   fi
-  "$impl" "$@"
+  /usr/local/bin/rfg.sh "$@"
 }
 
 # Muscle memory / parallel to rf/rfclaude
@@ -34,6 +25,7 @@ if [ -n "${BASH_VERSION:-}" ] && command -v complete >/dev/null 2>&1; then
     [ -n "$root" ] || return 0
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local d repos=(mint smoke env bootstrap claim open help)
+    [ "${COMP_WORDS[0]:-}" != rfx ] || repos+=(auth)
     for d in "$root"/*/ "$root"/.*/; do
       [ -e "${d}.git" ] || continue
       d="${d%/}"; repos+=("${d##*/}")
@@ -42,4 +34,5 @@ if [ -n "${BASH_VERSION:-}" ] && command -v complete >/dev/null 2>&1; then
   }
   complete -F _rfg_complete rfg
   complete -F _rfg_complete rfgrok
+  complete -F _rfg_complete rfx
 fi

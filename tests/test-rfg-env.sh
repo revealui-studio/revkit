@@ -45,8 +45,8 @@ errfile="$TMP/err"
 out="$(bash "$RFG" env 2>"$errfile")" && rc=0 || rc=$?
 err="$(cat "$errfile")"
 
-if [ "$rc" -eq 0 ]; then
-  pass "rfg env exits 0 when vault returns a valid token"
+if [ "$rc" -ne 0 ] && [[ "$err" == *revealfleet_agent_runtime_denied* ]]; then
+  pass "unprovisioned rfg env rejects before owner vault access"
 else
   fail "rfg env exit $rc stderr=$err"
 fi
@@ -70,16 +70,10 @@ else
   pass "rfg env does not print REVEALUI_MCP_TOKEN="
 fi
 
-if [[ "$out" == *"REVEALUI_MCP_URL="* ]]; then
-  pass "rfg env still prints non-secret REVEALUI_MCP_URL"
+if [ -z "$out" ]; then
+  pass "unprovisioned rfg env emits no exports"
 else
-  fail "rfg env should still print REVEALUI_MCP_URL"
-fi
-
-if [[ "$out" == *"REVEALUI_MCP_TOKEN_VAULT_PATH="* ]]; then
-  pass "rfg env still prints non-secret vault path"
-else
-  fail "rfg env should still print REVEALUI_MCP_TOKEN_VAULT_PATH"
+  fail "unprovisioned rfg env must not emit exports"
 fi
 
 echo ""
@@ -89,7 +83,7 @@ export REVEALUI_MCP_TOKEN="$FAKE_TOKEN"
 out2="$(bash "$RFG" env 2>"$TMP/err2")" && rc2=0 || rc2=$?
 err2="$(cat "$TMP/err2")"
 unset REVEALUI_MCP_TOKEN
-if [ "$rc2" -eq 0 ] && [[ "$out2"$'\n'"$err2" != *"$FAKE_TOKEN"* ]]; then
+if [ "$rc2" -ne 0 ] && [[ "$out2"$'\n'"$err2" != *"$FAKE_TOKEN"* ]]; then
   pass "pre-set REVEALUI_MCP_TOKEN is not printed"
 else
   fail "pre-set token leaked or env failed (exit=$rc2)"
