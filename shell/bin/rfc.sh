@@ -32,6 +32,30 @@
 
 set -euo pipefail
 
+# Enter the kernel principal boundary before fleet libraries, Git synchronization,
+# operator binary resolution or any vault lookup. No environment bypass.
+_revealfleet_self="$(readlink -f "${BASH_SOURCE[0]}")"
+_revealfleet_here="$(dirname "$_revealfleet_self")"
+_revealfleet_runtime=""
+for _revealfleet_candidate in \
+  "$_revealfleet_here/../lib/agent-runtime.py" \
+  "$(dirname "$_revealfleet_here")/lib/revkit/agent-runtime.py"
+do
+  if [ -f "$_revealfleet_candidate" ]; then
+    _revealfleet_runtime="$_revealfleet_candidate"
+    break
+  fi
+done
+if [ -z "$_revealfleet_runtime" ]; then
+  echo "revealfleet_agent_runtime_denied: maintained bootstrap policy required" >&2
+  exit 1
+fi
+if ! /usr/bin/python3 -I "$_revealfleet_runtime" verify claude "$_revealfleet_self" >/dev/null 2>&1; then
+  # Replace this operator process; a child exit code cannot authorize resuming
+  # the original operator shell or loading its credentials.
+  exec /usr/bin/python3 -I "$_revealfleet_runtime" guard claude "$_revealfleet_self" "$@"
+fi
+
 _load_fleet_root_lib() {
   local here f
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
@@ -48,27 +72,18 @@ _load_fleet_root_lib() {
   done
   return 1
 }
-_load_fleet_root_lib || {
-  echo "revkit: fleet-root.sh is missing; reinstall revkit with bootstrap.sh" >&2
-  exit 1
+_load_fleet_root_lib || rfg_resolve_fleet_root() {
+  if [ -n "${REVEALFLEET_ROOT:-}" ]; then printf '%s\n' "$REVEALFLEET_ROOT"; return 0; fi
+  return 1
 }
-_rfc_root_rc=0
-FLEET_ROOT="$(rfg_resolve_fleet_root)" || _rfc_root_rc=$?
-# 78 is the legacy ~/revfleet ban. Do not continue into worktree create.
-if [ "$_rfc_root_rc" -eq 78 ]; then
-  exit 78
-fi
-unset _rfc_root_rc
+FLEET_ROOT="$(rfg_resolve_fleet_root)" || true
 
 die() { echo "rfc: $*" >&2; exit 1; }
 
 # Fast-forward idle local integration refs (test/main). Never switches branches.
 _sync_integration() {
   local repo="${1:-}"
-  local planning script
-  [ -n "${REVEALFLEET_PLANNING:-}" ] || return 0
-  planning="$(__rv_planning_root)" || return 1
-  script="$planning/scripts/fleet-sync-integration.js"
+  local script="$FLEET_ROOT/.jv/scripts/fleet-sync-integration.js"
   [ -f "$script" ] || return 0
   if [ -n "$repo" ]; then
     node "$script" --auto "$repo" >/dev/null || true
@@ -119,12 +134,7 @@ load_mcp() {
 }
 
 resolve_claude() {
-  if command -v claude >/dev/null 2>&1; then command -v claude; return 0; fi
-  local c
-  for c in "$HOME/.local/bin.override/claude" "$HOME/.local/bin/claude"; do
-    [ -x "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
 # Integration base for new worktrees: origin/test when present, else origin/main.

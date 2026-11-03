@@ -27,11 +27,32 @@
 # Skip worktree-ref inject: RFG_WORKTREE_REF_SKIP=1
 # Force worktree base ref: RFG_WORKTREE_REF=test
 # Skip Grok vendor-hook attach: RFG_GROK_ATTACH_SKIP=1
-# Skip audit-storm preflight: RFG_STORM_PREFLIGHT_SKIP=1
-# Preflight min age seconds (default 120): RFG_STORM_MIN_AGE_SEC
-# Standalone sweeper min age seconds (default 600): AUDIT_STORM_MIN_AGE_SEC
 
 set -euo pipefail
+
+# Enter the kernel principal boundary before fleet libraries, Git synchronization,
+# operator binary resolution or any vault lookup. No environment bypass.
+_revealfleet_self="$(readlink -f "${BASH_SOURCE[0]}")"
+_revealfleet_here="$(dirname "$_revealfleet_self")"
+_revealfleet_runtime=""
+for _revealfleet_candidate in \
+  "$_revealfleet_here/../lib/agent-runtime.py" \
+  "$(dirname "$_revealfleet_here")/lib/revkit/agent-runtime.py"
+do
+  if [ -f "$_revealfleet_candidate" ]; then
+    _revealfleet_runtime="$_revealfleet_candidate"
+    break
+  fi
+done
+if [ -z "$_revealfleet_runtime" ]; then
+  echo "revealfleet_agent_runtime_denied: maintained bootstrap policy required" >&2
+  exit 1
+fi
+if ! /usr/bin/python3 -I "$_revealfleet_runtime" verify grok "$_revealfleet_self" >/dev/null 2>&1; then
+  # Replace this operator process; a child exit code cannot authorize resuming
+  # the original operator shell or loading its credentials.
+  exec /usr/bin/python3 -I "$_revealfleet_runtime" guard grok "$_revealfleet_self" "$@"
+fi
 
 _load_fleet_root_lib() {
   local here f
@@ -49,17 +70,11 @@ _load_fleet_root_lib() {
   done
   return 1
 }
-_load_fleet_root_lib || {
-  echo "revkit: fleet-root.sh is missing; reinstall revkit with bootstrap.sh" >&2
-  exit 1
+_load_fleet_root_lib || rfg_resolve_fleet_root() {
+  if [ -n "${REVEALFLEET_ROOT:-}" ]; then printf '%s\n' "$REVEALFLEET_ROOT"; return 0; fi
+  return 1
 }
-_rfg_root_rc=0
-FLEET_ROOT="$(rfg_resolve_fleet_root)" || _rfg_root_rc=$?
-# 78 is the legacy ~/revfleet ban. Do not continue into worktree create.
-if [ "$_rfg_root_rc" -eq 78 ]; then
-  exit 78
-fi
-unset _rfg_root_rc
+FLEET_ROOT="$(rfg_resolve_fleet_root)" || true
 
 die() { echo "rfg: $*" >&2; exit 1; }
 
@@ -83,10 +98,7 @@ PY
 # Fast-forward idle local integration refs (test/main). Never switches branches.
 _sync_integration() {
   local repo="${1:-}"
-  local planning script
-  [ -n "${REVEALFLEET_PLANNING:-}" ] || return 0
-  planning="$(__rv_planning_root)" || return 1
-  script="$planning/scripts/fleet-sync-integration.js"
+  local script="$FLEET_ROOT/.jv/scripts/fleet-sync-integration.js"
   [ -f "$script" ] || return 0
   if [ -n "$repo" ]; then
     node "$script" --auto "$repo" >/dev/null || true
@@ -181,12 +193,7 @@ load_mcp_strict() {
 }
 
 resolve_grok() {
-  if command -v grok >/dev/null 2>&1; then command -v grok; return 0; fi
-  local c
-  for c in "$HOME/.grok/bin/grok" "$HOME/.local/bin/grok"; do
-    [ -x "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
 # Integration base for new worktrees: origin/test when present, else origin/main.
@@ -318,28 +325,6 @@ _load_grok_attach_lib() {
     fi
   done
   return 1
-}
-
-# Clear leftover audit du/find storms before disk-heavy launch work.
-# Missing script or a sweeper error must not block grok.
-_rfg_storm_preflight() {
-  if [ "${RFG_STORM_PREFLIGHT_SKIP:-0}" = 1 ]; then
-    return 0
-  fi
-  local here f
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-  for f in \
-    "$here/../lib/rfg-storm-preflight.sh" \
-    "$(dirname "$here")/lib/revkit/rfg-storm-preflight.sh" \
-    "/usr/local/lib/revkit/rfg-storm-preflight.sh" \
-    "${REVEALUI_ROOT:-}/shell/lib/rfg-storm-preflight.sh"
-  do
-    if [ -n "$f" ] && [ -f "$f" ]; then
-      RFG_STORM_PROTECT_PIDS="$$" bash "$f" || true
-      return 0
-    fi
-  done
-  return 0
 }
 
 _load_worktree_env_lib() {
@@ -478,7 +463,6 @@ case "$cmd" in
 
     source_repo="$FLEET_ROOT/$open_repo"
     [ -d "$source_repo" ] || die "no such fleet repo: $open_repo"
-    _rfg_storm_preflight
     wt_root="$(rfg_wt_root)"
     wt_path="$wt_root/$open_label"
     ref="$(_resolve_integration_ref "$source_repo")"
@@ -533,7 +517,7 @@ case "$cmd" in
     exec "$grok_bin" "${open_extra[@]}"
     ;;
   -h | --help | help)
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
 esac
@@ -567,8 +551,6 @@ case "$rc" in
     die "could not resolve launch target"
     ;;
 esac
-
-_rfg_storm_preflight
 
 _load_grok_attach_lib || die "grok-attach.sh not found (re-run revkit bootstrap)"
 

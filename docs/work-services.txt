@@ -1,0 +1,380 @@
+Work services lifecycle
+
+Fixed native service-custody fixture retention
+
+After reviewed activation, the fixed launcher accepts exactly
+native-fixture-profile with no other arguments. This ordinary-operator read-only
+query returns canonical JSON with profile revealfleet-native-custody-retention/v1,
+journal_schema 2 and helper_sha256 of its bounded, regular, single-link source.
+It short-circuits before state, configuration, database, Docker or daemon calls.
+The response is capability data, not its own custody or execution attestation.
+Before any starting journal or engine request, the driver independently verifies
+the fixed passwd-home launcher and root-owned immutable helper path, bytes,
+modes, link counts and digest, then checks the exact profile response. It repeats
+the relevant custody checks; no home-only or old-helper fallback is allowed.
+Unsupported old helpers, including after rollback, deny new native execution.
+An unresolved legacy journal with an incompatible old helper may require a
+separately admitted recovery-code operation; it never authorizes bypassing this
+gate. This is separate durable recovery work, not a compatibility fallback.
+
+Helper delivery is quiescent-only in both forward and inverse directions.
+The existing sealed installation child, after dropping to the exact operator
+UID/GID, may initialize only the two fixed native-fence directories and their
+stable lock. Existing mismatched ownership, modes, aliases or links are refused,
+not adopted or repaired. No candidate helper is executed by root.
+The installation owner holds the existing tick.lock exclusively and the native
+journal lock shared before launcher CAS through the final handoff. These locks
+are held only for delivery, never for a native build. A live driver or unresolved,
+legacy, corrupt or unconfirmed native journal prevents either direction.
+Only protected journal absence or the explicit release projection permits it.
+
+The handoff observes only the fixed operator service and Docker service. It
+requires an inactive original user-unit invocation, no queued job or control
+process, the exact maintained launcher, and an empty hierarchical user-unit
+cgroup (or absence proved through its retained parent). Bounded process censuses
+also refuse old helper/wrapper invocations and exact orphaned root Docker-stop
+commands; a repeated Docker-unit observation catches a late queued stop.
+No pre-existing helper or workload is signalled, and no service is stopped or
+restarted to make the check pass. Busy or incomplete preflight refuses CAS; uncertainty after CAS
+retains the existing installation intent for exact-request replay, not completion.
+The cooperative operator must not intentionally reexecute obsolete retained
+helper generations. Source tests and a delivery receipt do not themselves prove
+installed/native/provider acceptance.
+
+The operator-side RevVault native service-custody driver owns the existing
+private work-services/native-service-custody/revvault journal and stable lock.
+It holds an exclusive flock before engine startup through final reconciliation.
+The idle manager opens that exact namespace without following symlinks, checks
+private ownership and inode attachment, and retains a shared flock across its
+final workload checks and Docker stop call. Contention or uncertain custody
+withholds shutdown. The lock is never removed, stolen or replaced to recover.
+This is one fixed fixture, not a generic engine hold or database admission.
+
+After the driver exits, any existing journal retains Docker unless it is bounded
+canonical schema 2 with the fixed fixture name, a lowercase 32-hex run ID, and
+status PASS or RETIRED_FAILED. Its exact retention projection must contain only
+schema=1, phase=released, and payload_sha256. The digest covers canonical JSON
+of the complete payload with retention omitted; canonical JSON uses sorted keys,
+compact separators, default ASCII escaping and one trailing newline. All other
+states, legacy schemas, corruption and unreadable journals withhold shutdown.
+An absent journal permits ordinary idle cleanup only while the shared lock is
+held, preventing a new cooperating driver from publishing effects concurrently.
+
+The driver remains the sole full fixture-journal and resource-retirement
+validator. The helper consumes its cooperative release assertion, not a second
+resource parser. It never deletes fixture resources or grants Docker access.
+Root, the operator and cooperating local-daemon writers remain trusted. A visible
+release does not prove the writer received a directory-fsync acknowledgement:
+the driver must establish full terminal retirement before constructing release
+bytes. Publication uncertainty still prevents reporting durable completion even
+if safe released bytes become visible and permit idle-engine shutdown.
+
+The maintained driver has one startup lifecycle wait/cost cap of 600 seconds,
+not an observed startup SLO. Readiness and ordinary observation requests remain
+bounded at 30 seconds and the original monotonic startup deadline never renews.
+Build (1800 seconds), stage wait (180 seconds) and retirement command deadlines
+remain unchanged. Starting intent precedes socket activation; timeout preserves
+pre-effect HOLD rather than restarting Docker or proceeding without readiness.
+An idle manager stop can outlive its client after timeout or crash. Lock release
+does not prove that job completed: the driver's readiness owner must establish
+prior unit/process quiescence before fresh activation after an uncertain stop.
+There is no job-cancel, service-restart or timeout-override recovery shortcut.
+
+This source contract needs cross-owner tests and reviewed immutable-helper
+publication through the existing bootstrap/CAS owner before installed behavior
+can be claimed. Actual cold/warm native acceptance remains separate.
+
+Prepare reviewable helper-code update data from this repository:
+  bash shell/install-work-services.sh --plan REVIEWED_BROKER_SOURCE ENGINE_SHA256 HELPER_SHA256 POLICY_SHA256 INSTALLED_HELPER_SHA256
+
+The final historical argument name refers to the installed launcher-slot digest,
+not the immutable helper payload digest. The installed slot is an ordinary-owned
+wrapper that executes a root-custodied digest-addressed helper. Work-services
+schema 2 binds both exact wrapper bytes and helperBefore/helperAfter payloads;
+the root preparation owner stages and verifies the new immutable helper before
+the existing operator launcher CAS. It executes no helper during publication.
+Old digest artifacts remain retained; rollback binds the forward receipt and
+both original helper and launcher. The daemon slot keeps its separate schema 1.
+
+Planning prerequisites:
+  Python 3, the explicitly reviewed maintained broker source, four reviewed
+  digest inputs, readable current runtime policy, and the existing operator-owned
+  helper at ~/.local/bin/revealfleet-work-services. Run as that operator UID.
+  The planner delegates to the broker's existing shared bounded readers and
+  emits JSON only. It has no root, Docker, systemd or environment-override mode.
+
+Applying that data or its inverse belongs to the reviewed bootstrap owner.
+It publishes the reviewed immutable helper and changes the existing launcher
+after custody and CAS validation, with only the fixed fence initialization above.
+Configuration, project mappings, timers, sockets, units, leases, volumes and
+active work stay under their existing owners. Existing files and directories
+must already satisfy the private UID boundary. Full daemon installation and
+runtime closure remain outstanding; these instructions authorize no host action.
+Exact forward/rollback commands require independent review and a separate
+one-command owner gate. Real PostgreSQL acceptance remains NOT RUN.
+
+The following lifecycle descriptions cover maintained behavior and earlier
+observations; they do not establish installation or acceptance of current source.
+
+Only registered local work sessions create database leases. Each lease is
+bound to the process PID and Linux process start time. Signed session end
+releases it; an exited process is reaped by the timer. An open shell alone
+does not create a lease.
+
+The timer checks once a minute. Managed databases stop after five quiet
+minutes. SIGINT shutdown waits without forcing a kill; a slow shutdown
+causes the check to fail and retry rather than force termination.
+Volumes are retained. Other running containers, Docker CLI/API clients,
+build processes, and host database connections postpone cleanup.
+Docker stops only after the workload checks pass and all containers stop.
+Idle timer checks do not contact Docker's socket when its service is stopped.
+
+Inspect without waking Docker:
+  systemctl show docker.service -p ActiveState -p Result
+  systemctl --user show revdev-daemon.service -p ActiveState -p Result
+  journalctl --user -u revealfleet-work-services.service --no-pager -n 30
+
+A Docker CLI command can wake Docker through socket activation.
+
+Diagnostics:
+  ~/.local/share/revealfleet/work-services/startup.log
+  ~/.local/share/revealfleet/work-services/lease-*.json
+  ~/.local/share/revealfleet/work-services/idle.json
+
+Never remove a live database lock to automate recovery. PGlite crash recovery
+requires a separate ownership check and preserved backup.
+
+Verification:
+  PYTHONDONTWRITEBYTECODE=1 python3 tests/test-work-services.py
+
+Observed native checks on 2026-10-11:
+  Registered fleet session started RevDev, Docker, and healthy fleet Postgres.
+  The unrelated demo database stayed stopped during cold startup.
+  Signed session end succeeded.
+  RevDev and Docker later stopped successfully with zero daemon restarts.
+  Subsequent timer checks did not wake Docker.
+
+Authenticated registered runtime work
+
+The maintained broker verifies a root-custodied, expiring admission binding
+an exact completed checkout request, source digest, process UID/start identity,
+repository/ref/commit/bundle and registered Compose container ID. Its fixed
+operator transport forwards only session.register runtimeAdmission after a
+capability handshake; it returns no daemon identity, signing key or private
+socket. Ordinary RPC identity paths reject the reserved service namespace.
+
+The existing daemon registration queue and generation ledger own admission.
+A helper acknowledgement proves a registered lease, not database readiness.
+Retries after an uncertain acknowledgement revalidate root authority and
+atomically replace the same-session lease; active replay retains its generation.
+Restart restores only active, unexpired, nonrevoked process-bound admissions.
+The helper revalidates authority and immutable container identity before effects.
+Revocation does not kill the work process or discard its lease. An invalid live
+admission withholds automatic starts and cleanup for owner recovery.
+
+Explicit nonproduction database policy is separate from service admission.
+The helper's test-database preflight uses only the registered PostgreSQL container
+and fixed catalog queries. It refuses PostgreSQL other than 18, adoption of
+existing databases/roles, and effective PUBLIC CONNECT on other databases.
+It creates no database, role, credential or HBA rule and provides no SQL transport.
+Provisioning, scoped credential delivery and real PostgreSQL acceptance remain
+outstanding; passing preflight must never be reported as database admission.
+
+Source validation and disposable broker acceptance do not install these changes.
+The source-only broker preparation path preserves accounts, vendor artifacts,
+home modes, active work and services; its exact request and rollback receipt
+remain mandatory. Lifecycle build activation requires its own reviewed rollout.
+
+Authenticated service readiness
+
+The existing helper status action accepts only --admission and --generation.
+It verifies the root grant and acknowledged generation, pins the registered
+Compose container ID, and observes running/paused/restarting/health state.
+For a running healthy container it probes the fixed local PostgreSQL socket
+with pg_isready, then rechecks authority before returning. It starts no service,
+writes no lease and creates no database objects. A stale generation, revocation,
+replacement container, malformed admin identity or failed observation refuses;
+normal PostgreSQL startup/rejection reports serviceReady=false. A ready server
+is not proof of a usable admitted database: databaseAdmitted remains false.
+This source capability requires reviewed lifecycle rollout before host use.
+
+Both readiness and catalog preflight use the shared fixed PostgreSQL client
+invocation. It clears container PGHOSTADDR before the explicit socket host,
+as libpq otherwise gives that address precedence over -h; password, service
+file and session options are also cleared. Caller SQL/client substitutions
+are not admitted by this operation.
+
+Internal execution retention preparation
+
+The existing registered lease accepts one closed execution member with the exact
+root record/request, admission/generation, child UID/PID/birth, deadline and
+container binding. Active and cleanup verification are separate owning entrypoints.
+Both remain unavailable in production until the fixed installed root verifier is
+implemented and independently accepted. The maintained helper now has a closed
+attach-execution --execution <64hexID> branch. It accepts no other flag, proof,
+digest, PID, path or verifier configuration. Invalid requests fail before file
+access; unavailable/inactive root verification fails before state/config/lease
+access. Identity comes from the fixed root view, then the existing attachment
+primitive rechecks the same private lease and root binding under its locks.
+This branch cannot establish protection while the root verifier is unavailable.
+
+Internal attachment requires an existing acknowledged lease and fresh active root
+verification. It waits for the existing tick lock before the manager lock, with a
+bounded wait and revalidation afterward. The child remains blocked without
+credentials while waiting. Publication and replay acknowledgment fsync the lease
+and parent directory. Root publication must not release its child before the exact
+durable helper acknowledgment succeeds.
+
+The daemon bind owner requires the exact seven-field execution-protected receipt,
+including the immutable root record digest and false launch/database flags. Its
+existing per-session helper queue sends only the execution ID and checks the
+whole root admission before and after queued work. The same root record digest
+is persisted with the child PID/birth in the existing admission row, never a
+second lease store. Lost acknowledgments replay only the exact binding without
+renewing generation or expiry; historical bound rows without a digest remain
+cleanup-only. The production execution authority and root worker remain absent;
+configured helper output alone cannot create cryptographic authority.
+
+Cleanup retention is checked before a dead parent's lease can be removed. It does
+not depend on a current parent grant or active runtime version. Only authenticated
+root confirmation that the exact execution was reaped may clear the member.
+Uncertain or unavailable verification preserves existing protection and bytes.
+Same-generation enter retains the member; replacement and leave cannot discard an
+unreaped or uncertain child. Parent /proc absence alone never confirms child exit.
+
+Startup eligibility is separate from shutdown protection. Retention-only work
+prevents stopping its service but cannot wake Docker, start a container, authorize
+SQL, deliver credentials or count as an active acknowledged execution. A live
+parent and fresh active root verification are required for startup eligibility.
+Existing plain process/admission leases retain their normal behavior.
+
+The source tests use synthetic root verification and mocked Docker effects plus
+real filesystem durability and cross-process flock checks. They are not native
+cross-UID or real PostgreSQL acceptance. Root supervision/proofs, scoped RevVault
+delivery and admitted database provisioning/transport remain outstanding.
+Installation, services, volumes and private UID boundaries remain unchanged.
+
+Registered-service observation transport
+
+The existing daemon registration branch now offers the closed observeServiceStatus
+form after its registeredWorkServiceStatus capability handshake. It checks the
+same root grant and active generation rows before/after the existing per-session
+queue invokes this helper's status operation. The helper result has an exact
+admission/generation/container binding and seven-field shape; readiness/reason
+must agree and databaseAdmitted remains false. No anonymous identity, lease
+renewal, service start, Docker access or credential is returned. The broker's
+fixed work-service-status owner validates nonce and actual Unix peer UID/birth
+before exposing this observation. Candidate source requires independent review
+and owner rollout before host use. This closes observation transport only:
+database provisioning, scoped RevVault credentials, admitted SQL and real
+PostgreSQL acceptance remain outstanding.
+
+Closed database preparation: maintained source integration, uninstalled
+
+The reviewed database_prepare capability is connected to the maintained
+test-database CLI operation prepare. This is uninstalled source integration.
+No host preparation, usable database admission, credential delivery or SQL
+transport has run. Real PostgreSQL acceptance remains NOT RUN. Existing RevealUI3087 tracks the owning capability.
+
+The source creates only explicitly prefixed nonproduction NOLOGIN roles and a
+new connection-disabled database through existing root admission and registered
+lifecycle custody. It never adopts storage, edits shared ACLs/HBA, retries an
+uncertain DDL operation or treats its operation journal as a lease/grant.
+
+State custody uses shared preallocated raw descriptor ownership, close-once
+cleanup with aggregated failures, private mode and UID/GID/type/link checks,
+nonblocking bounded reads, held-file/parent validation and current fsync proof.
+Target-wide settings (including role zero) and all prepared-role settings are
+rejected. These state repairs passed independent source review previously.
+
+The latest source pins the original cluster and current/session superuser admin
+OID, checks them on the same SQL backend before effects, and uses READ COMMITTED
+transactions with five fixed catalog locks before original-object guards and
+ownership/target ACL/comment changes. Catalog role arrays have stable ordering.
+Database creation stays outside a transaction and omits OWNER. A normal-range
+OID is chosen once and durably journaled before CREATE DATABASE; occupied OIDs,
+existing directories, mismatched readback or lost acknowledgment remain pending.
+The creating admin owns the closed database until the guarded final handoff.
+No replacement can be adopted by merely matching a name and closed flags.
+
+One original monotonic budget, capped by root expiry and thirty seconds, flows
+through root verification, lifecycle locks, inspection and SQL. Statement, lock
+and transaction timeouts are bounded by the remaining budget. Client timeout or
+Docker transport exit never proves server termination or rollback: pending
+intent is retained, no automatic retry occurs, and no database access is granted.
+Synchronous filesystem calls are checked on return; this is not a claim of hard
+real-time syscall preemption or terminal server proof. Metadata locks briefly
+contend with competing administrative DDL; errors/deadlocks fail closed without
+retry. They do not terminate active sessions or change global permissions.
+
+Whole-capability independent review of these SQL/deadline changes is required
+before exposing preparation or preparing a reviewed owner rollout. Exact source,
+validation, design amendment and remaining limits belong in the additive operator
+continuation-database-sql-fences-20261016 receipt. PostgreSQL collision, catalog
+locking, timeouts and two-connection races still need real acceptance through
+an admitted target; mocked SQL tests do not establish vendor behavior.
+
+Use the existing maintained RevVault service for later scoped credential custody.
+No parallel secret path, manual SQL/host repair recipe, installation or live
+PostgreSQL operation is introduced. All review/signing/publication gates remain.
+
+The preparation CLI accepts only admission, generation and the fixed operation,
+in the maintained queue's exact form; it rejects extra/substituted identity or
+SQL fields before state/config/root/SQL access. Its thirty-second original budget
+includes initial root lookups. Every operation still requires the acknowledged
+registered generation and explicit nonproduction migration grant.
+
+The existing session.register path has a mutually exclusive prepareDatabase
+selector plus nonce/runtimeAdmission, with a separate integer capability
+registeredWorkDatabasePreparation=1. The operator-only immutable root broker
+work-database-prepare uses the same actual Unix peer UID/birth, nonce, exact
+root grant/container/generation and final authority checks as context/status.
+No private agent receives Docker access or a new direct sudo grant. The daemon
+uses its existing active-generation serialization and service helper queue;
+preparation is neither registration nor observation and never renews a lease.
+The exact nine-field prepared-closed receipt has databaseAdmitted,
+credentialDelivery and loginEnabled all false. It cannot authorize usable SQL.
+
+Source review is separate from owner rollout. Exact integrated source and
+validation belong in continuation-database-integration-20261017. Installation,
+service/database admission, scoped RevVault delivery and real PostgreSQL/native
+acceptance remain outstanding. Existing gates and volumes remain untouched.
+
+Preparation carries the original daemon CLOCK_MONOTONIC deadline unchanged in a
+fixed bounded stdin envelope to the existing helper process. The envelope binds
+admission and generation and can only shorten the helper's entry budget and root
+expiry. No environment or caller CLI deadline override is accepted. Intake itself
+has a bounded byte count and EOF wait before state/config/root access; malformed,
+extra, duplicate, expired or mismatched input refuses. The Linux daemon and its
+spawned helper inherit the same time namespace. Supervisor timeout alone is never
+used as a replacement for propagating this budget to helper/server SQL limits.
+
+
+Reviewed code-only installation owner (source only)
+
+The maintained install-work-services.sh delegates data-only rendering to the
+explicitly reviewed broker source, whose source digest is checked by that owner,
+and emits a closed plan from four externally reviewed digests. It never installs directly or performs service
+setup. Its fixed helper source and existing operator slot are read without
+following symlinks; reviewed helper, installed-before and policy digests must
+match before any plan is emitted. There is no environment override or fallback
+to the former setup path. Full daemon closure remains separate unfinished work.
+
+Apply and rollback belong to the existing reviewed bootstrap prepare owner.
+Before/after helper bytes and the request enter immutable root custody first.
+Publication runs as the pinned operator through retained private-directory FDs,
+using exactly verified/sealed engine bytes. Root never writes through the mutable
+operator home. Only the existing helper slot changes; project config, STATE,
+units, socket/timer/service state, Docker, volumes and active work are preserved.
+Atomic exchange retains the original inode at the private nonce name even on
+success, preserving work from already-open editors. The journal pins its original
+identity; pending replay requires that exact before-state and refuses missing,
+foreign or edited displacement. There is no destructive replacement fallback or
+automatic deletion of retained originals. Original-state drift refuses; uncertain
+publication retains the same journal. Policy and engine anchors are rechecked
+after acquiring the shared installation lock, before intent or effect. Rollback requires the actual root forward-completion receipt and exact
+inverse bytes under the same engine/policy pins. This source milestone is not
+host deployment acceptance or an authorization to run the old setup installer.
+All host operations remain held until exact source/commands pass independent
+review and the owner approves one concrete command at a time. Real PostgreSQL
+acceptance is still NOT RUN.
