@@ -524,6 +524,23 @@ def require(value, reason=None):
         raise Denied('revealfleet_agent_runtime_denied: ' + (reason or caller.f_code.co_name + ':' + str(caller.f_lineno)))
 
 
+def runtime_failure(error):
+    """Closed error metadata only; never interpolate exception data or argv."""
+    kind = ('timeout' if isinstance(error, subprocess.TimeoutExpired) else
+            'os-error' if isinstance(error, OSError) else
+            'subprocess-error' if isinstance(error, subprocess.SubprocessError) else 'invalid-data')
+    owner = 'main'; line = 0; trace = error.__traceback__
+    while trace is not None:
+        code = trace.tb_frame.f_code
+        if code.co_filename == __file__ and re.fullmatch('[a-zA-Z_][a-zA-Z_0-9]*', code.co_name):
+            owner, line = code.co_name, trace.tb_lineno
+        trace = trace.tb_next
+    number = error.errno if isinstance(error, OSError) else None
+    os_code = errno.errorcode.get(number, 'OTHER') if type(number) is int else 'NONE'
+    return ('revealfleet_agent_runtime_denied: runtime failure kind=' + kind
+            + ' owner=' + owner + ':' + str(line) + ' errno=' + os_code)
+
+
 def immutable(path):
     path = Path(path)
     require(path.is_absolute())
@@ -4654,6 +4671,41 @@ def owner_evidence_decode(record, data):
     return result
 
 
+def owner_checkout_blobs(checkout, entries, capture, env):
+    """One bounded Git batch; each yielded blob retains its admitted identity."""
+    require(type(entries) is list and len(entries) <= 30000)
+    total = 0
+    for name, mode, oid in entries:
+        expected = capture[name]
+        require(mode in {'100644', '100755', '120000'} and re.fullmatch('[a-f0-9]{40}', oid)
+                and expected is not None and expected['mode'] == mode and expected['oid'] == oid
+                and type(expected['size']) is int and 0 <= expected['size'] <= OWNER_EXPORT_LIMIT)
+        total += expected['size']; require(total <= OWNER_EXPORT_SCAN_LIMIT)
+    if not entries: return
+    # A fixed header and separator allowance per request keeps disk output
+    # bounded independently of what Git returns. No process or pipe per blob.
+    output_limit = total + len(entries) * 128
+    with tempfile.TemporaryDirectory(prefix='.revealfleet-blobs-', dir=checkout.parent) as temporary:
+        # Retain one link as required by the existing private descriptor owner.
+        descriptor = os.open(Path(temporary) / 'batch', os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, 'w+b') as output:
+            owner_export_git(checkout, ['cat-file', '--batch'], env,
+                             payload=b''.join(oid.encode() + b'\n' for _, _, oid in entries),
+                             file_limit=output_limit, output_fd=output.fileno())
+            output.seek(0)
+            for name, mode, oid in entries:
+                expected = capture[name]; size = expected['size']
+                header = (oid + ' blob ' + str(size) + '\n').encode()
+                require(output.readline(len(header) + 1) == header, 'checkout blob batch identity or size differs')
+                value = output.read(size)
+                require(len(value) == size and output.read(1) == b'\n', 'checkout blob batch is truncated')
+                require(hashlib.sha1(b'blob ' + str(size).encode() + b'\0' + value).hexdigest() == oid
+                        and hashlib.sha256(value).hexdigest() == expected['sha256'],
+                        'checkout blob batch content differs')
+                yield name, mode, value
+            require(output.read(1) == b'', 'checkout blob batch has trailing output')
+
+
 def owner_checkout_reconstruct(checkout, inputs, snapshot_sha, repository, source_ref, commit, env):
     """Pure-index reconstruction, raw files, fresh private stage only."""
     require(type(snapshot_sha) is str and re.fullmatch('[a-f0-9]{64}', snapshot_sha))
@@ -4698,14 +4750,13 @@ def owner_checkout_reconstruct(checkout, inputs, snapshot_sha, repository, sourc
     require(set(capture['entries']) == set(expected_index) | set(untracked))
     fd = review_open_directory(checkout, os.getuid()); total = 0; written = set()
     try:
+        entries = []; selected = set()
         for item in git('ls-tree', '-r', '-z', record['workingTree']).split(b'\0'):
             if not item: continue
             header, raw_name = item.split(b'\t', 1); mode, kind, oid = header.decode().split(); name = raw_name.decode()
-            require(kind == 'blob' and name in expected_index and name not in written)
-            value = git('cat-file', 'blob', oid)
-            expected = capture['entries'][name]
-            require(expected is not None and expected['mode'] == mode and expected['oid'] == oid and
-                    expected['size'] == len(value) and expected['sha256'] == hashlib.sha256(value).hexdigest())
+            require(kind == 'blob' and name in expected_index and name not in selected)
+            entries.append((name, mode, oid)); selected.add(name)
+        for name, mode, value in owner_checkout_blobs(checkout, entries, capture['entries'], env):
             total += len(value); require(total <= OWNER_EXPORT_SCAN_LIMIT)
             review_write_raw(fd, name, value, mode); written.add(name)
         require(written == {name for name in expected_index if capture['entries'][name] is not None})
@@ -5151,10 +5202,19 @@ def checkout_provision(policy_path, dry_run=False, expected=None, engine=None):
                 command = ['checkout-child', role, request['expectedCommit'], mode,
                            *([request['sourceUrl']] if not bundle else [])]
             with (bundle.open('rb') if bundle else contextlib.nullcontext(subprocess.DEVNULL)) as source:
-                return subprocess.run(review_child_command(engine, *command),
-                                      cwd=home(role) / 'revealfleet', env=env, stdin=source,
-                                      capture_output=True, text=True, timeout=180,
-                                      preexec_fn=lambda: drop_identity(policy['agents'][role]['uid']))
+                started = time.monotonic()
+                try:
+                    result = subprocess.run(review_child_command(engine, *command),
+                                            cwd=home(role) / 'revealfleet', env=env, stdin=source,
+                                            capture_output=True, text=True, timeout=180,
+                                            preexec_fn=lambda: drop_identity(policy['agents'][role]['uid']))
+                except (OSError, subprocess.SubprocessError) as error:
+                    raise Denied(runtime_failure(error) + ' phase=checkout-' + mode
+                                 + ' elapsedMs=' + str(int((time.monotonic() - started) * 1000))
+                                 + ' budgetSeconds=180 descendantRetirement=unverified') from error
+                require(result.returncode == 0, 'checkout private child refused phase=' + mode
+                        + ' returncode=' + str(result.returncode) + ' descendantRetirement=unverified')
+                return result
         def deliver():
             command = review_child_command(engine, 'checkout-inputs-child', role, request['repository'], request['checkoutId'],
                                            *([request['ownerSnapshotSha256']] if request['schema'] == 5 else []))
@@ -15509,6 +15569,6 @@ if __name__ == '__main__':
     except Denied as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        print('revealfleet_agent_runtime_denied: accepted Linux principal/bootstrap policy required', file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        print(runtime_failure(error), file=sys.stderr)
         sys.exit(1)

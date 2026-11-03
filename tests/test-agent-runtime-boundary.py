@@ -1887,5 +1887,220 @@ class ReviewedTransportCallerMetadata(unittest.TestCase):
         self.assertLessEqual((ROOT/'bootstrap.sh').stat().st_size,131072)
 
 
+class CheckoutBlobBatch(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def fixture(self, values):
+        entries = []; capture = {}; wire = bytearray()
+        for name, mode, value in values:
+            oid = hashlib.sha1(b'blob ' + str(len(value)).encode() + b'\0' + value).hexdigest()
+            entries.append((name, mode, oid))
+            capture[name] = {'mode': mode, 'oid': oid, 'size': len(value),
+                             'sha256': hashlib.sha256(value).hexdigest()}
+            wire.extend((oid + ' blob ' + str(len(value)) + '\n').encode() + value + b'\n')
+        return entries, capture, bytes(wire)
+
+    def test_real_git_handles_many_files_duplicates_modes_binary_and_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'GIT_CONFIG_NOSYSTEM': '1',
+                   'GIT_CONFIG_GLOBAL': '/dev/null'}
+            runtime.owner_export_git(root, ['init', '--template='], env)
+            values = [('empty', '100644', b''), ('link', '120000', b'../outside'),
+                      ('executable', '100755', b'\0binary\n\xff')]
+            values.extend(('file-' + str(i), '100644', b'same blob') for i in range(1200))
+            entries, capture, _ = self.fixture(values)
+            for value in {value for _, _, value in values}:
+                runtime.owner_export_git(root, ['hash-object', '-w', '--stdin', '--no-filters'], env, payload=value)
+            with patch.object(runtime, 'owner_export_git', wraps=runtime.owner_export_git) as git:
+                actual = list(runtime.owner_checkout_blobs(root, entries, capture, env))
+            self.assertEqual(actual, values)
+            self.assertEqual(git.call_count, 1)
+            self.assertEqual(git.call_args.args[1], ['cat-file', '--batch'])
+            self.assertLessEqual(git.call_args.kwargs['file_limit'],
+                                 runtime.OWNER_EXPORT_SCAN_LIMIT + 30000 * 128)
+
+    def test_batch_corruption_is_rejected_without_trusting_headers(self):
+        entries, capture, wire = self.fixture([('a', '100644', b'abc'), ('b', '100755', b'def')])
+        first_header = wire.index(b'\n') + 1
+        mutations = {'missing': wire.replace(b' blob 3\n', b' missing\n', 1),
+                     'wrong-type': wire.replace(b' blob 3\n', b' tree 3\n', 1),
+                     'size': wire.replace(b' blob 3\n', b' blob 999999999999\n', 1),
+                     'oid': b'0' * 40 + wire[40:], 'truncated': wire[:-2],
+                     'trailing': wire + b'x', 'content': wire[:first_header] + b'xyz' + wire[first_header + 3:],
+                     'separator': wire[:first_header + 3] + b'!' + wire[first_header + 4:],
+                     'reordered': wire[len(wire)//2:] + wire[:len(wire)//2]}
+        for name, damaged in mutations.items():
+            with self.subTest(name=name):
+                def git(*args, **kwargs): os.write(kwargs['output_fd'], damaged)
+                with patch.object(runtime, 'owner_export_git', side_effect=git):
+                    with self.assertRaises(runtime.Denied):
+                        list(runtime.owner_checkout_blobs(self.root/'checkout', entries, capture, {}))
+
+    def test_declared_bounds_deny_before_git_and_empty_tree_needs_no_child(self):
+        entries, capture, _ = self.fixture([('a', '100644', b'abc')])
+        for size in [-1, True, runtime.OWNER_EXPORT_LIMIT + 1]:
+            bad = copy.deepcopy(capture); bad['a']['size'] = size
+            with self.subTest(size=size), patch.object(runtime, 'owner_export_git') as git:
+                with self.assertRaises(runtime.Denied): list(runtime.owner_checkout_blobs(self.root/'checkout', entries, bad, {}))
+                git.assert_not_called()
+        with patch.object(runtime, 'OWNER_EXPORT_SCAN_LIMIT', 2), patch.object(runtime, 'owner_export_git') as git:
+            with self.assertRaises(runtime.Denied): list(runtime.owner_checkout_blobs(self.root/'checkout', entries, capture, {}))
+            git.assert_not_called()
+        with patch.object(runtime, 'owner_export_git') as git:
+            self.assertEqual(list(runtime.owner_checkout_blobs(self.root/'checkout', [], {}, {})), [])
+            git.assert_not_called()
+
+    def test_shared_git_timeout_owns_kill_and_reap_without_fallback(self):
+        entries, capture, _ = self.fixture([('a', '100644', b'abc')])
+        process = SimpleNamespace(pid=12345, returncode=None)
+        waits = [subprocess.TimeoutExpired(['private-argument'], 150), 0]
+        def wait(**kwargs):
+            result = waits.pop(0)
+            if isinstance(result, Exception): raise result
+            process.returncode = result; return result
+        process.wait = wait
+        with patch.object(runtime.subprocess, 'Popen', return_value=process) as popen, \
+                patch.object(runtime.os, 'killpg') as kill:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                list(runtime.owner_checkout_blobs(self.root/'checkout', entries, capture, {}))
+            self.assertEqual(popen.call_count, 1)
+            kill.assert_called_once_with(12345, runtime.signal.SIGKILL)
+            self.assertFalse(waits)
+
+    def test_reconstruction_keeps_staged_working_and_untracked_states(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); source = root/'source'; source.mkdir(mode=0o700)
+            target = root/'target'; target.mkdir(mode=0o700); inputs = root/'inputs'; inputs.mkdir(mode=0o700)
+            env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'GIT_CONFIG_NOSYSTEM': '1',
+                   'GIT_CONFIG_GLOBAL': '/dev/null'}
+            def git(path, *args, **kwargs): return runtime.owner_export_git(path, list(args), env, **kwargs)
+            git(source, 'init', '--template=')
+            (source/'tracked').write_bytes(b'base\n'); (source/'deleted').write_bytes(b'delete\n')
+            (source/'link').symlink_to('tracked'); (source/'empty').write_bytes(b'')
+            git(source, 'add', '.')
+            git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture', '--no-verify')
+            commit = git(source, 'rev-parse', 'HEAD').decode().strip()
+            head_tree = git(source, 'rev-parse', 'HEAD^{tree}').decode().strip()
+            (source/'tracked').write_bytes(b'staged\n'); os.chmod(source/'tracked', 0o755)
+            git(source, 'add', 'tracked'); staged_tree = git(source, 'write-tree').decode().strip()
+            staged_patch = git(source, 'diff', '--cached', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD')
+            (source/'tracked').write_bytes(b'working\0\xff\n'); (source/'deleted').unlink()
+            work_patch = git(source, 'diff', '--binary', '--no-ext-diff', '--no-textconv')
+            index = {}
+            for item in git(source, 'ls-files', '--stage', '-z').split(b'\0'):
+                if not item: continue
+                header, name = item.split(b'\t', 1); mode, oid, stage = header.decode().split()
+                index[name.decode()] = {'mode': mode, 'oid': oid}
+            (source/'notes').write_bytes(b'new file\n')
+            fd = runtime.review_open_directory(source, os.getuid())
+            try:
+                capture = {name: runtime.review_read_entry(fd, name, runtime.OWNER_EXPORT_LIMIT,
+                                                          links=name in index) for name in [*index, 'notes']}
+            finally: os.close(fd)
+            notes = capture['notes']
+            untracked = {'notes': {**{k: notes[k] for k in ('mode', 'oid', 'size', 'sha256')},
+                                   'contentBase64': base64.b64encode(notes['data']).decode()}}
+            # Build the expected working tree without altering the staged index.
+            working_env = {**env, 'GIT_INDEX_FILE': str(root/'working.index')}
+            runtime.owner_export_git(source, ['read-tree', staged_tree], working_env)
+            runtime.owner_export_git(source, ['apply', '--cached', '--binary', '-'], working_env, payload=work_patch)
+            working_tree = runtime.owner_export_git(source, ['write-tree'], working_env).decode().strip()
+            bundle = root/'source.bundle'; git(source, 'bundle', 'create', str(bundle), '--all')
+            git(target, 'init', '--template='); git(target, 'bundle', 'unbundle', str(bundle))
+            request = {'schema': 1, 'repository': 'RevealUIStudio/revealui', 'sourceRef': 'refs/heads/fixture',
+                       'expectedCommit': commit, 'untracked': ['notes']}
+            payloads = {'staged.patch': staged_patch, 'worktree.patch': work_patch, 'untracked.json': runtime.encoded(untracked)}
+            record = {'schema': 1, 'request': request, 'capture': {'index': index, 'entries': {
+                name: None if value is None else {k: v for k, v in value.items() if k != 'data'}
+                for name, value in capture.items()}, 'untracked': ['notes']},
+                'headTree': head_tree, 'stagedTree': staged_tree, 'workingTree': working_tree,
+                'artifactSha256': {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}}
+            raw = runtime.encoded(record); (inputs/'provenance.json').write_bytes(raw)
+            for name, data in payloads.items(): (inputs/name).write_bytes(data)
+            with patch.object(runtime, 'owner_export_git', wraps=runtime.owner_export_git) as calls:
+                runtime.owner_checkout_reconstruct(target, inputs, hashlib.sha256(raw).hexdigest(),
+                                                  request['repository'], request['sourceRef'], commit, env)
+            self.assertEqual(sum(call.args[1] == ['cat-file', '--batch'] for call in calls.call_args_list), 1)
+            self.assertEqual(git(target, 'write-tree').decode().strip(), staged_tree)
+            for name in capture:
+                if capture[name] is None: self.assertFalse((target/name).exists()); continue
+                if name == 'link': self.assertEqual(os.readlink(target/name), 'tracked')
+                else: self.assertEqual((target/name).read_bytes(), capture[name]['data'])
+            self.assertEqual(stat.S_IMODE((target/'tracked').stat().st_mode), 0o755)
+
+    def test_failure_diagnostics_expose_only_closed_metadata(self):
+        secret = 'PRIVATE_ARGUMENT_CONTENT_ENV_AND_PATH'
+        examples = [(subprocess.TimeoutExpired([secret], 180, output=secret, stderr=secret), 'timeout'),
+                    (PermissionError(13, secret, secret), 'os-error'),
+                    (subprocess.SubprocessError(secret), 'subprocess-error'),
+                    (ValueError(secret), 'invalid-data'), (KeyError(secret), 'invalid-data')]
+        for error, kind in examples:
+            with self.subTest(kind=kind):
+                diagnostic = runtime.runtime_failure(error)
+                self.assertIn('kind=' + kind, diagnostic)
+                self.assertNotIn(secret, diagnostic)
+                self.assertIn('owner=main:0', diagnostic)
+        self.assertIn('errno=EACCES', runtime.runtime_failure(examples[1][0]))
+        result = subprocess.run([sys.executable, '-I', str(ROOT/'shell/lib/agent-runtime.py'),
+                                 'prepare-plan', secret, 'a', 'b', 'c', 'd', 'e'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('kind=invalid-data owner=main:', result.stderr)
+        self.assertNotIn(secret, result.stdout + result.stderr)
+
+    def test_private_child_failures_name_phase_and_never_complete_admission(self):
+        secret = 'PRIVATE_CHILD_OUTPUT_OR_ARGUMENT'
+        cases = [(subprocess.TimeoutExpired([secret], 180, output=secret, stderr=secret), 'kind=timeout'),
+                 (PermissionError(13, secret, secret), 'kind=os-error'),
+                 (subprocess.SubprocessError(secret), 'kind=subprocess-error'),
+                 (SimpleNamespace(returncode=7, stdout=secret, stderr=secret), 'returncode=7')]
+        for phase in ['validate', 'fresh', 'resume']:
+            for failure, marker in cases:
+                with self.subTest(phase=phase, marker=marker), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory); bundle = root/'bundle'; bundle.write_bytes(b'fixture')
+                    request = {'schema': 1, 'role': 'codex', 'bundlePath': str(bundle),
+                               'bundleSha256': hashlib.sha256(bundle.read_bytes()).hexdigest(),
+                               'expectedCommit': 'a'*40}
+                    request_path = root/'request'; request_path.write_bytes(runtime.encoded(request))
+                    policy = {'agents': {'codex': {'uid': 19012}}, 'sourceSha256': 'b'*64}
+                    record = root/'checkouts/codex.json'
+                    pending = {'request': request, 'sourceSha256': policy['sourceSha256'], 'state': 'pending'}
+                    if phase == 'resume':
+                        record.parent.mkdir(); record.write_bytes(runtime.encoded(pending))
+                    (root/'provision.lock').write_bytes(b'')
+                    results = ([SimpleNamespace(returncode=0, stdout='validated')] if phase == 'fresh' else []) + [failure]
+                    def run(*args, **kwargs):
+                        self.assertEqual(kwargs['timeout'], 180)
+                        value = results.pop(0)
+                        if isinstance(value, Exception): raise value
+                        return value
+                    with patch.dict(os.environ, {}, clear=True), \
+                            patch.object(runtime.os, 'getuid', return_value=0), \
+                            patch.object(runtime.os, 'geteuid', return_value=0), \
+                            patch.object(runtime, 'POLICY', root/'runtime.json'), \
+                            patch.object(runtime, 'immutable', side_effect=Path), \
+                            patch.object(runtime, 'review_runtime', return_value=(policy, ROOT)), \
+                            patch.object(runtime, 'checkout_request', return_value=root/'private-target'), \
+                            patch.object(runtime, 'environment', return_value={}), \
+                            patch.object(runtime, 'home', return_value=root), \
+                            patch.object(runtime, 'ensure_dir', side_effect=lambda path, **kw: path.mkdir(exist_ok=True)), \
+                            patch.object(runtime, 'publish', side_effect=lambda path, data, mode: path.write_bytes(data)), \
+                            patch.object(runtime, 'review_child_command', return_value=['synthetic']), \
+                            patch.object(runtime.subprocess, 'run', side_effect=run), \
+                            patch.object(runtime, 'checkout_visible_receipt') as visible:
+                        with self.assertRaises(runtime.Denied) as denied: runtime.checkout_provision(request_path)
+                    diagnostic = str(denied.exception)
+                    self.assertIn('phase=' + ('checkout-' if isinstance(failure, Exception) else '') + phase, diagnostic)
+                    self.assertIn(marker, diagnostic); self.assertNotIn(secret, diagnostic)
+                    self.assertIn('descendantRetirement=unverified', diagnostic)
+                    self.assertFalse(results); visible.assert_not_called()
+                    if record.exists(): self.assertEqual(json.loads(record.read_bytes()), pending)
+                    self.assertFalse((root/'private-target').exists())
+
+
 if __name__ == '__main__':
     unittest.main()
