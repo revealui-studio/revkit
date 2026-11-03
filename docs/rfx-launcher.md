@@ -1,92 +1,124 @@
 # `rfx` Codex launcher
 
-`rfx` starts an OpenAI Codex CLI session rooted in a RevealFleet repo. It is
-the Codex counterpart of `rfg` (Grok) and `rfc` (Claude). Fleet root, worktree
-env, storm preflight, and Level 1 RevealUI MCP env match `rfg`.
+The maintained Linux launcher enters the dedicated Codex principal using an
+explicit completed checkout admission. From the original owner checkout:
 
-`rfx` does not auto-continue a previous session. Resume explicitly:
-
-```bash
-rfx -- resume --last
+```text
+rfx --review-admission <current-admission-sha256>
 ```
 
-## Usage
+The digest selects the root-custodied admission for that exact owner path.
+Entry accepts no trailing model, prompt, resume, worktree or vendor arguments.
+It requires the current installed source, unchanged principal, completed
+checkout provenance and the matching native instruction policy and Git hooks.
+The private checkout retains its own mutable files, index, refs and history.
 
-```bash
-rfx <repo>                         # cd the checkout, load MCP env, exec codex
-rfx                                # $PWD inside the fleet (root or a repo)
-rfx open <repo> <label>            # worktree from the integration ref, then codex
-rfx open revealui my-label --claim some-surface
-rfx --dry-run [repo] [-- args]     # print the plan; no sweep, no sync, no exec
-rfx <repo> -- <codex args>         # args after -- pass through to codex
-rfx -- <codex args>                # $PWD target, everything after -- goes to codex
-rfx mint                           # interactive device-token mint to revvault
-rfx smoke                          # auth/MCP health (no secret print)
-rfx env                            # non-secret MCP URL + vault path (never the token)
+## Source generation renewal
+
+Installing a new runtime source invalidates an admission bound to the previous
+generation. `checkout-review-provision` owns the reviewed transition through its
+closed schema 3 `renewal-plan` and `renewal-admit` requests. It preserves the
+existing private target and `.git` directory identities and the exact owner
+snapshot, bundle, repository, ref, commit, role and UID. It never exports the
+owner checkout, delivers inputs, creates another checkout or resets private work.
+
+The plan has exactly six fields:
+
+```json
+{
+  "schema": 3,
+  "mode": "renewal-plan",
+  "priorAdmissionSha256": "<prior-admission-sha256>",
+  "engineSourceSha256": "<installed-current-source-sha256>",
+  "activeSourceSha256": "<installed-current-source-sha256>",
+  "sourceTransitionReceipts": ["<complete-forward-source-receipt-sha256>"]
+}
 ```
 
-Examples:
+Root derives inherited checkout metadata from the exact prior admission. The
+ordered lineage contains at most 16 complete forward source-only receipts and
+ends at the installed current generation. Engine and active source must match.
+The plan returns a complete `renewal-admit` request with prior binding,
+completion, visible projection, instruction policy, policy revision, current
+runtime policy, target identity, prior transaction history and `hookUpdate` pins.
+The returned request and digest require independent review before admission.
 
-```bash
-rfx revealui
-rfx open revealui my-label
-rfx --dry-run revealui
-rfx revealui -- --search "triage the failing test"
-rfx -- resume --last
+The Git parser classifies an exact old managed hook setting or proves an
+explicit `unconfigured` state with no local or effective setting. The reviewed
+`hookUpdate` binds full before/after config hashes and file metadata; it permits
+only the managed setting transition. Foreign, ambiguous and nonlocal settings
+return a bounded blocked state without exposing their values. Missing prior
+instruction policy also returns `renewal-blocked`; no policy is inferred from a
+launcher or owner export.
+
+Use the existing reviewed bootstrap transport for both requests:
+
+```text
+bash bootstrap.sh --agent-runtime-reviewed-command \
+  <source-root> <source-manifest-path> <source-manifest-sha256> \
+  <candidate-broker-sha256> <bootstrap-sha256> \
+  <installed-broker-sha256> <installed-policy-sha256> <result-path> \
+  checkout-review-provision <absolute-request-path> <request-sha256>
 ```
 
-Codex `--worktree` has no base ref and would branch from the checkout HEAD.
-`rfx` refuses that unless HEAD is already the integration branch. Create the
-worktree with `rfx open <repo> <label>` instead. `RFG_WORKTREE_REF_SKIP=1`
-disables the guard.
+This renders a command for review; it does not execute it. Source intake and
+source installation have their own existing review and activation gates. The
+receipt chain must end at the actual installed generation containing the renewal
+owner. No source digest or admission is supplied implicitly by this document.
 
-`rfx env` prints only `REVEALUI_MCP_URL` and `REVEALUI_MCP_TOKEN_VAULT_PATH`.
-It never prints `REVEALUI_MCP_TOKEN`.
+Both renewal modes hold the existing provision lock while validating root
+receipts and observing only bounded directory identity metadata through the
+existing dropped-UID checkout child. Admission archives old completion, visible
+projection, instruction snapshot and any prior renewal completion as
+content-addressed data under the existing review request owner. It publishes one
+fixed per-checkout pending transaction, exchanges the root completion and the
+same visible receipt by compare-and-swap, and publishes the new instruction
+binding and hooks using the prior policy source revision. The final renewal
+completion is published last. Other worker and artifact grants retain their
+original bindings and require their own admission lifecycle.
 
-## Audit-storm sweeper
+The existing instruction-policy provisioning owner also supports schema 2
+`plan` and `admit` requests for initial delivery to a current original admission.
+These add explicit `beforeSourceSha256`, `targetIdentity` and `hookUpdate` fields
+to the existing policy sources request. Initial delivery and renewal share the
+same fixed tagged `renewal.json` transaction and Git-setting primitive. External
+schema 1 requests now report `instruction-policy-plan-required` without writing;
+historical snapshots remain readable. A
+renewal may explicitly review first hook delivery when the old policy exists
+and actual Git proves an unconfigured state; it retains that policy revision.
 
-Before a real launch, `rfx` runs the same preflight as `rfg`
-(`shell/lib/rfg-storm-preflight.sh`, which calls `shell/lib/kill-audit-storms.sh`).
-`--dry-run` prints the plan and does not run the sweeper.
+The dropped-UID owner retains the target and `.git` descriptors throughout
+inspection and publication. Git parses all local records before and after the
+proposed edit; every unrelated record and raw byte is preserved. Root durably
+records a complete request-bound private stage inode before the child acquires
+Git's conventional `config.lock` by no-replace rename and exchanges the config.
+Private config contents remain private. A nonblocking exclusive lock on the
+retained `.git` directory fences an original live helper across root-parent
+interruption; replay holds until that helper and its retained parser descriptors
+are retired. The conventional lock coordinates
+cooperative Git writers; it is not a hostile same-UID filesystem boundary.
+Foreign locks and stages are preserved and refuse the transition.
 
-The sweeper clears leftover home-wide `du` and audit `find` processes that
-wedge WSL disk I/O. It skips any process whose ancestor chain, including the
-process itself, contains an agent session or launcher:
+An interrupted transaction remains denied. Exact replay verifies pinned
+before/after bytes and the recorded stage inode at its stage, lock or final
+config location, then finishes remaining writes. Durable completion is last.
+Completed entry and completed replay validate the effective owned hook setting
+and original target identity while allowing unrelated later private config
+changes. Other worker and artifact grants retain their original bindings.
+Completed renewal must pass native entry and instruction-context validation
+before its digest can be reported as a verified terminal launch command.
 
-`codex`, `rfx`, `grok`, `rfg`, `rfc`, `claude`, `cursor-agent`.
+## Installation and historical instructions
 
-Names are matched on the basename of `comm`, argv[0], and argv[1] (so
-`bash rfx.sh` and `node .../cursor-agent` count). A `find` or `du` started
-inside a live agent session is left alone. Only orphaned storms are cleared.
+Bootstrap owns installed launcher artifacts and operator command links. The
+existing source, native and owner activation gates remain required. The launcher
+provides no direct vendor fallback or environment override for admission.
 
-Skip the preflight with `RFG_STORM_PREFLIGHT_SKIP=1`. Standalone
-`kill-audit-storms` uses `AUDIT_STORM_MIN_AGE_SEC` (default 600). The
-preflight uses `RFG_STORM_MIN_AGE_SEC` (default 120).
-
-## Install
-
-`bootstrap.sh` installs `shell/bin/*.sh`, so `rfx.sh` lands next to `rfg.sh`
-(`/usr/local/bin` on Linux/WSL, `~/.local/bin` on macOS). It also symlinks
-the unsuffixed PATH name `rfx` to `rfx.sh` in that same directory. Bootstrap
-does not write a Codex vendor home.
-
-Fleet shells define `rfx` from `shell/shellrc.d/56-rfx.sh` (same pattern as
-`shell/shellrc.d/55-rfg.sh`).
-
-```bash
-cd ~/revealfleet/revkit && bash bootstrap.sh
-```
-
-## Env overrides
-
-| Variable | Role |
-|----------|------|
-| `REVEALFLEET_ROOT` | fleet root override |
-| `REVEALUI_MCP_ENV_SKIP=1` | do not load the MCP token |
-| `REVEALUI_MCP_ENV_STRICT=0` | launch even if the token is missing |
-| `RFX_MCP_ATTACH_SKIP=1` | do not pass RevealUI MCP `-c` overrides |
-| `RFX_REVEALUI_POINTER_SKIP=1` | do not point Codex at `.revealui` when `AGENTS.md` is absent |
-| `RFX_DRY_RUN=1` | same as `--dry-run` |
-| `RFG_WORKTREE_REF` | force the worktree base ref (`rfx open`) |
-| `RFG_WORKTREE_REF_SKIP=1` | allow Codex `--worktree` off a non-integration HEAD |
-| `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit storms before `rfg` launch (the preflight script) |
+Earlier versions of this document described unrestricted vendor argument
+passthrough, resume/open launch commands, environment guard skips and a manual
+launcher symlink. Those instructions were obsolete under the maintained
+principal boundary and are removed here. Their original bytes remain in Git
+history. The interactive shell wrapper in `shell/shellrc.d/56-rfx.sh` still
+contains older discovery/completion and manual-install guidance; its durable
+replacement belongs to the bootstrap-owned command-link migration, not to a
+session-local shell override.

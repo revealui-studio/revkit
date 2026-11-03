@@ -15,6 +15,9 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
+import ctypes
+import fcntl
 
 POLICY_DIR = Path('/etc/revealfleet/agents')
 CONTEXT_DIR = POLICY_DIR / 'launch-contexts'
@@ -142,16 +145,236 @@ def verify_hooks(binding, *, reader=root_regular, policy_dir=POLICY_DIR):
     return root, hashes
 
 
-def inspect_git_hooks(target):
+def hook_config_identity(info):
+    need(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+         and info.st_gid == os.getgid() and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) in {0o600, 0o640, 0o644}
+         and info.st_size <= MAX_SOURCE, 'private Git config custody differs')
+    return {'device': info.st_dev, 'inode': info.st_ino, 'mode': stat.S_IMODE(info.st_mode),
+            'uid': info.st_uid, 'gid': info.st_gid}
+
+
+def hook_attachment(target, target_fd, git_fd):
+    target_info, git_info = os.fstat(target_fd), os.fstat(git_fd)
+    for info in (target_info, git_info):
+        need(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+             and not info.st_mode & 0o022, 'retained private directory custody differs')
+    named_target = Path(target).lstat()
+    named_git = os.stat('.git', dir_fd=target_fd, follow_symlinks=False)
+    need((named_target.st_dev, named_target.st_ino, named_git.st_dev, named_git.st_ino) ==
+         (target_info.st_dev, target_info.st_ino, git_info.st_dev, git_info.st_ino),
+         'retained private hook directory detached')
+
+
+def hook_config_projection(target, before_generation, after_generation, *, target_fd, git_fd):
+    """Private-UID Git parser and byte-only plan; returns no config contents."""
+    need(before_generation is None or hex64(before_generation), 'old hook generation differs')
+    need(hex64(after_generation), 'new hook generation differs')
+    target = Path(target)
+    before_path = None if before_generation is None else str(POLICY_DIR / 'git-hooks' / before_generation)
+    after_path = str(POLICY_DIR / 'git-hooks' / after_generation)
+    hook_attachment(target, target_fd, git_fd)
+    fd = os.open('config', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=git_fd)
+    try:
+        info = os.fstat(fd); identity = hook_config_identity(info)
+        raw = os.read(fd, MAX_SOURCE + 1)
+        need(len(raw) == info.st_size and len(raw) <= MAX_SOURCE,
+             'private Git config size differs')
+        signature = lambda row: (row.st_dev, row.st_ino, row.st_mode, row.st_uid,
+                                 row.st_gid, row.st_nlink, row.st_size, row.st_mtime_ns, row.st_ctime_ns)
+        need(signature(info) == signature(os.fstat(fd)) == signature(os.stat('config', dir_fd=git_fd, follow_symlinks=False)),
+             'private Git config changed during planning')
+        clean = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        def git(*args, pass_fds=()):
+            hook_attachment(target, target_fd, git_fd)
+            result = subprocess.run(['/usr/bin/git', '-C', '/proc/self/fd/' + str(target_fd), 'config', *args],
+                                    env=clean, capture_output=True, timeout=15,
+                                    pass_fds=tuple({target_fd, git_fd, *pass_fds}))
+            need(len(result.stdout) <= MAX_SOURCE and len(result.stderr) <= MAX_SOURCE,
+                 'Git config observation exceeds bound')
+            return result
+        keys = git('--local', '--no-includes', '--null', '--name-only', '--list')
+        need(keys.returncode == 0, 'local Git config unavailable')
+        names = keys.stdout.lower().split(b'\0')
+        need(not any(name == b'include.path' or name.startswith(b'includeif.') for name in names),
+             'included local Git config requires separate review')
+        before_records = git('--local', '--no-includes', '--null', '--list')
+        need(before_records.returncode == 0 and (before_records.stdout == b'' or before_records.stdout.endswith(b'\0')),
+             'local Git configuration record inventory differs')
+        local = git('--local', '--no-includes', '--null', '--get-all', 'core.hooksPath')
+        effective = git('--includes', '--show-origin', '--null', '--get-all', 'core.hooksPath')
+        # Planning exposes an explicit first-delivery state only when Git
+        # proves both local and effective hook settings are absent.
+        if local.returncode == effective.returncode == 1 and local.stdout == effective.stdout == b'':
+            before_path = None
+            before_generation = None
+        if before_path is None:
+            need(local.returncode == effective.returncode == 1 and local.stdout == effective.stdout == b'',
+                 'initial hook delivery requires explicitly unconfigured Git hooks')
+            after = raw + (b'' if raw.endswith(b'\n') else b'\n') + b'[core]\n\thooksPath = ' + after_path.encode() + b'\n'
+        else:
+            old = before_path.encode()
+            need(local.returncode == effective.returncode == 0
+                 and local.stdout == old + b'\0'
+                 and effective.stdout == b'file:.git/config\0' + old + b'\0'
+                 and raw.count(old) == 1, 'managed Git hook setting is foreign or ambiguous')
+            after = raw.replace(old, after_path.encode(), 1)
+        stage = os.memfd_create('revealfleet-git-config', os.MFD_CLOEXEC)
+        try:
+            os.write(stage, after); os.lseek(stage, 0, os.SEEK_SET)
+            parsed = git('--no-includes', '--null', '--file', '/proc/self/fd/' + str(stage),
+                         '--get-all', 'core.hooksPath', pass_fds=(stage,))
+            need(parsed.returncode == 0 and parsed.stdout == after_path.encode() + b'\0',
+                 'reviewed Git config after-image does not parse exactly')
+            after_records = git('--no-includes', '--null', '--file', '/proc/self/fd/' + str(stage),
+                                '--list', pass_fds=(stage,))
+            need(after_records.returncode == 0 and after_records.stdout.endswith(b'\0'),
+                 'reviewed Git config after-image record inventory differs')
+            before_rows = [] if not before_records.stdout else before_records.stdout[:-1].split(b'\0')
+            after_rows = after_records.stdout[:-1].split(b'\0')
+            if before_path is not None:
+                owned = b'core.hookspath\n' + before_path.encode()
+                need(before_rows.count(owned) == 1, 'old owned Git config record differs')
+                before_rows.remove(owned)
+            owned = b'core.hookspath\n' + after_path.encode()
+            need(after_rows.count(owned) == 1, 'new owned Git config record differs')
+            after_rows.remove(owned)
+            need(before_rows == after_rows, 'hook update changes unrelated Git configuration')
+        finally:
+            os.close(stage)
+        need(signature(info) == signature(os.fstat(fd)) == signature(os.stat('config', dir_fd=git_fd, follow_symlinks=False)),
+             'private Git config changed during planning')
+        hook_attachment(target, target_fd, git_fd)
+        projection = {'schema': 1, 'state': 'unconfigured' if before_path is None else 'managed',
+            'beforeSourceSha256': before_generation, 'afterSourceSha256': after_generation,
+            'beforeHooksPath': before_path, 'afterHooksPath': after_path,
+            'configIdentity': identity, 'beforeSha256': sha(raw), 'afterSha256': sha(after)}
+        return projection, raw, after
+    finally:
+        os.close(fd)
+
+
+def update_git_hooks(target, projection, request_sha, operation, stage_identity=None, *, target_fd, git_fd):
+    """Same checkout owner; root records stage custody before config exchange."""
+    need(hex64(request_sha) and operation in {'stage', 'apply', 'verify'}, 'hook update operation differs')
+    need(type(projection) is dict and set(projection) == {'schema', 'state', 'beforeSourceSha256',
+         'afterSourceSha256', 'beforeHooksPath', 'afterHooksPath', 'configIdentity', 'beforeSha256', 'afterSha256'},
+         'hook update projection differs')
+    need(type(projection['schema']) is int and projection['schema'] == 1
+         and hex64(projection['beforeSha256']) and hex64(projection['afterSha256']),
+         'hook update digest differs')
+    target = Path(target); directory = target / '.git'
+    parent = os.dup(git_fd)
+    try:
+        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        os.close(parent)
+        raise
+    stage_name = 'revealfleet-instruction-hooks-' + request_sha + '.stage'
+    held = os.fstat(parent)
+    need(held.st_uid == os.getuid() and not held.st_mode & 0o022, 'private Git directory custody differs')
+    def attachment():
+        hook_attachment(target, target_fd, parent)
+    def read(name):
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            info = os.fstat(fd); identity = hook_config_identity(info)
+            raw = os.read(fd, MAX_SOURCE + 1)
+            need(len(raw) == info.st_size and len(raw) <= MAX_SOURCE and
+                 (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size) ==
+                 (os.fstat(fd).st_dev, os.fstat(fd).st_ino, os.fstat(fd).st_mtime_ns,
+                  os.fstat(fd).st_ctime_ns, os.fstat(fd).st_size), 'private hook data changed during read')
+            return identity, raw
+        finally:
+            os.close(fd)
+    def exists(name):
+        try: os.stat(name, dir_fd=parent, follow_symlinks=False); return True
+        except FileNotFoundError: return False
+    try:
+        attachment()
+        config_identity, config = read('config')
+        if sha(config) == projection['afterSha256']:
+            if operation == 'stage' and stage_identity is None and projection['beforeSha256'] == projection['afterSha256']:
+                need(config_identity == projection['configIdentity']
+                     and inspect_git_hooks(target, target_fd=target_fd, git_fd=parent) == projection['afterHooksPath'], 'current managed hook profile changed')
+                os.fsync(parent); attachment()
+                return {**config_identity, 'sha256': sha(config)}
+            need(stage_identity is not None and config_identity == {k:v for k,v in stage_identity.items() if k!='sha256'}
+                 and stage_identity.get('sha256') == projection['afterSha256'],
+                 'hook after-image lacks recorded stage custody')
+            need(not exists(stage_name) and not exists('config.lock'), 'completed hook update has foreign staging')
+            need(inspect_git_hooks(target, target_fd=target_fd, git_fd=parent) == projection['afterHooksPath'], 'effective hooks differ after update')
+            fd = os.open('config', os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, dir_fd=parent)
+            try: os.fsync(fd)
+            finally: os.close(fd)
+            os.fsync(parent); attachment()
+            return stage_identity
+        need(operation != 'verify' and sha(config) == projection['beforeSha256']
+             and config_identity == projection['configIdentity'], 'Git config before-image changed')
+        observed, before, after = hook_config_projection(target, projection['beforeSourceSha256'], projection['afterSourceSha256'],
+            target_fd=target_fd, git_fd=parent)
+        need(observed == projection and before == config, 'reviewed hook projection changed')
+        if operation == 'stage':
+            need(stage_identity is None and not exists('config.lock'), 'foreign Git config lock held')
+            if not exists(stage_name):
+                with tempfile.NamedTemporaryFile(dir='/proc/self/fd/' + str(parent), prefix='.revealfleet-hooks-', delete=False) as stream:
+                    temporary = Path(stream.name); original = os.fstat(stream.fileno()); consumed = False
+                    try:
+                        os.fchown(stream.fileno(), os.getuid(), projection['configIdentity']['gid'])
+                        os.fchmod(stream.fileno(), projection['configIdentity']['mode'])
+                        stream.write(after); stream.flush(); os.fsync(stream.fileno())
+                        attachment()
+                        libc = ctypes.CDLL(None, use_errno=True)
+                        if libc.renameat2(parent, temporary.name.encode(), parent, stage_name.encode(), 1) != 0:
+                            raise OSError(ctypes.get_errno(), 'request-bound hook stage publication refused')
+                        consumed = True
+                    finally:
+                        if not consumed:
+                            named = temporary.lstat()
+                            need((named.st_dev, named.st_ino) == (original.st_dev, original.st_ino),
+                                 'private hook staging identity changed; retained')
+                            temporary.unlink()
+            identity, raw = read(stage_name)
+            need(raw == after and identity['mode'] == config_identity['mode']
+                 and identity['gid'] == config_identity['gid'], 'request-bound hook stage differs')
+            os.fsync(parent); attachment()
+            return {**identity, 'sha256': sha(raw)}
+        need(stage_identity is not None and stage_identity.get('sha256') == projection['afterSha256'],
+             'recorded hook stage identity missing')
+        expected_identity = {k:v for k,v in stage_identity.items() if k!='sha256'}
+        if exists(stage_name):
+            identity, raw = read(stage_name)
+            need(identity == expected_identity and raw == after and not exists('config.lock'),
+                 'recorded hook stage or conventional lock differs')
+            libc = ctypes.CDLL(None, use_errno=True)
+            if libc.renameat2(parent, stage_name.encode(), parent, b'config.lock', 1) != 0:
+                raise OSError(ctypes.get_errno(), 'Git config lock acquisition refused')
+            os.fsync(parent)
+        identity, raw = read('config.lock')
+        need(identity == expected_identity and raw == after, 'Git config lock custody differs')
+        current_identity, current = read('config')
+        need(current_identity == config_identity and current == before, 'Git config changed before compare-and-swap')
+        attachment()
+        os.replace('config.lock', 'config', src_dir_fd=parent, dst_dir_fd=parent)
+        os.fsync(parent)
+        new_identity, new_config = read('config')
+        need(new_identity == expected_identity and new_config == after
+             and inspect_git_hooks(target, target_fd=target_fd, git_fd=parent) == projection['afterHooksPath'], 'Git hook publication differs')
+        attachment()
+        return stage_identity
+    finally:
+        os.close(parent)
+
+
+def inspect_git_hooks(target, *, target_fd=None, git_fd=None):
     """Post-drop read-only effective config check; no Git override inherited."""
     target = Path(target)
     need(target.is_absolute(), 'Git target differs')
     clean = {name: value for name, value in os.environ.items()
              if not name.startswith('GIT_')}
-    result = subprocess.run(['/usr/bin/git', '-C', str(target),
+    result = subprocess.run(['/usr/bin/git', '-C', str(target) if target_fd is None else '/proc/self/fd/' + str(target_fd),
                              '-c', 'core.fsmonitor=false', 'config', '--path',
                              '--get', 'core.hooksPath'], env=clean,
-                            capture_output=True, timeout=15)
+                            capture_output=True, timeout=15, pass_fds=tuple(fd for fd in (target_fd,git_fd) if fd is not None))
     need(result.returncode == 0 and len(result.stdout) <= 4096 and
          result.stdout.endswith(b'\n') and result.stdout.count(b'\n') == 1,
          'effective Git hooksPath unavailable')
@@ -259,12 +482,10 @@ def workflow_shape(body, repository):
     return value
 
 
-def provision(request, runtime_policy, read_binding, *, reader=root_regular,
-              publish=None, ensure_dir=None, policy_dir=POLICY_DIR):
-    """Root-only create-only policy data publication after native admission."""
+def provision_plan(request, runtime_policy, read_binding):
+    """Validate and assemble exact policy bytes before any publication."""
     need(os.getuid() == os.geteuid() == 0, 'root policy provision required')
-    need(callable(read_binding) and callable(publish) and callable(ensure_dir),
-         'native custody callbacks required')
+    need(callable(read_binding), 'native admission callback required')
     need(type(request) is dict and set(request) == {'schema', 'kind',
          'outerRequestSha256', 'ownerRelativeSource', 'activeSourceSha256',
          'reviewEngineSourceSha256', 'ownerSnapshotSha256', 'repository',
@@ -326,6 +547,20 @@ def provision(request, runtime_policy, read_binding, *, reader=root_regular,
                 'sources': source_rows, 'payloadSha256': sha(payload)}
     snapshot_bytes = encoded(snapshot)
     need(len(snapshot_bytes) <= MAX_POLICY, 'policy snapshot exceeds limit')
+    return {'before': before, 'relative': relative, 'revision': revision,
+            'source_rows': source_rows, 'bodies': bodies, 'payload': payload,
+            'snapshot_bytes': snapshot_bytes, 'snapshot': snapshot}
+
+
+def provision(request, runtime_policy, read_binding, *, reader=root_regular,
+              publish=None, ensure_dir=None, policy_dir=POLICY_DIR):
+    """Root-only create-only policy data publication after native admission."""
+    need(callable(publish) and callable(ensure_dir), 'native custody callbacks required')
+    plan = provision_plan(request, runtime_policy, read_binding)
+    snapshot = plan['snapshot']
+    before, relative, revision = (plan[key] for key in ('before', 'relative', 'revision'))
+    source_rows, bodies, payload, snapshot_bytes = (plan[key] for key in
+        ('source_rows', 'bodies', 'payload', 'snapshot_bytes'))
     # Recheck active source and completion before first write. Each later
     # callback does the same; partial create-only evidence stays if drift occurs.
     need(read_binding(relative, request['outerRequestSha256']) == before,

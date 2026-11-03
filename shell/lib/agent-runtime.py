@@ -510,6 +510,12 @@ class Denied(Exception):
     pass
 
 
+class CheckoutHookBlocked(Denied):
+    def __init__(self, state):
+        super().__init__('reviewed Git hook prerequisite unavailable')
+        self.state = state
+
+
 def require(value, reason=None):
     if not value:
         # Report only the owning invariant location, never policy values,
@@ -1164,8 +1170,10 @@ def entry_checkout(role, relative, policy, admission=None, binding=None):
                 require(type(export) is dict)
                 if request.get('role') != role or export.get('sourceRoot') != source: continue
                 require(path.name == hashlib.sha256(encoded(request)).hexdigest() + '.json')
-                require(type(request.get('schema')) is int and request['schema'] == 1
-                        and request.get('mode') == 'admit')
+                require(type(request.get('schema')) is int and
+                        (request['schema'] == 1 and request.get('mode') == 'admit' or
+                         request['schema'] == 3 and request.get('mode') == 'renewal-admit'))
+                if request['schema'] == 3: checkout_renewal_shape(request)
                 owner_export_request(export)
                 active_source = request.get('activeSourceSha256')
                 require(type(active_source) is str and re.fullmatch('[a-f0-9]{64}', active_source),
@@ -1192,17 +1200,14 @@ def entry_checkout(role, relative, policy, admission=None, binding=None):
                 require(complete == {'request': checkout, 'sourceSha256': policy['sourceSha256'],
                                      'state': 'complete', 'reviewEngineSourceSha256': request['engineSourceSha256']},
                         'owner checkout admission is incomplete')
-                matches.append((target, {
-                    'outerRequestSha256': hashlib.sha256(encoded(request)).hexdigest(),
-                    'innerRequestSha256': hashlib.sha256(encoded(checkout)).hexdigest(),
-                    'bindingRecordSha256': hashlib.sha256(binding_bytes).hexdigest(),
-                    'completionRecordSha256': hashlib.sha256(completion_bytes).hexdigest(),
-                    'activeSourceSha256': policy['sourceSha256'],
-                    'reviewEngineSourceSha256': request['engineSourceSha256'],
-                    'ownerSnapshotSha256': checkout['ownerSnapshotSha256'],
-                    'role': role, 'uid': request['uid'],
-                    'repository': checkout['repository'], 'checkoutId': checkout['checkoutId'],
-                    'target': str(target)}))
+                context_binding = checkout_binding(request, checkout, binding_bytes, completion_bytes, target)
+                if request['schema'] == 3:
+                    checkout_renewal_entry(request, checkout, context_binding, complete, policy)
+                else:
+                    initial = record.parent / 'renewal.json'
+                    if initial.exists():
+                        instruction_delivery_entry(initial, request, checkout, context_binding, policy)
+                matches.append((target, context_binding))
     require(len(matches) <= 1, 'owner checkout admission is ambiguous')
     if matches:
         if binding is not None: binding.update(matches[0][1])
@@ -1239,6 +1244,141 @@ def instruction_context_consume(identifier):
         raise Denied('Codex instruction context unavailable') from error
 
 
+def checkout_transaction_limit(*values):
+    require(all(len(encoded(value)) <= OWNER_REVIEW_REQUEST_LIMIT for value in values),
+            'checkout transaction exceeds metadata bound')
+
+
+def checkout_stage_bound():
+    return {'device':2**64-1,'inode':2**64-1,'mode':0o644,'uid':2**64-1,'gid':2**64-1,'sha256':'f'*64}
+
+
+def instruction_delivery_record(value, binding, policy_sha, *, complete=True):
+    require(type(value) is dict and set(value) == {'schema', 'kind', 'state', 'requestSha256',
+        'request', 'admissionBinding', 'instructionPolicySha256', 'targetIdentity', 'hookUpdate', 'hookStageIdentity'}
+        and type(value['schema']) is int and value['schema'] == 1 and value['kind'] == 'instruction-policy'
+        and value['state'] in ({'complete'} if complete else {'pending', 'complete'})
+        and value['admissionBinding'] == binding and value['instructionPolicySha256'] == policy_sha)
+    request = value['request']
+    require(hashlib.sha256(encoded(request)).hexdigest() == value['requestSha256']
+            and request['schema'] == 2 and request['mode'] == 'admit'
+            and request['outerRequestSha256'] == binding['outerRequestSha256']
+            and request['activeSourceSha256'] == binding['activeSourceSha256']
+            and request['targetUid'] == binding['uid']
+            and request['targetIdentity'] == value['targetIdentity']
+            and request['hookUpdate'] == value['hookUpdate'])
+    checkout_identity_shape(value['targetIdentity'])
+    checkout_hook_projection_shape(value['hookUpdate'])
+    require(value['hookUpdate']['beforeSourceSha256'] == request['beforeSourceSha256']
+            and value['hookUpdate']['afterSourceSha256'] == binding['activeSourceSha256'])
+    if value['hookStageIdentity'] is not None: checkout_hook_stage_shape(value['hookStageIdentity'])
+    if complete: require(value['hookStageIdentity'] is not None)
+    return value
+
+
+def instruction_policy_delivery(request, expected, policy, helper, current_binding):
+    fields = {'schema', 'kind', 'outerRequestSha256', 'ownerRelativeSource', 'activeSourceSha256',
+              'reviewEngineSourceSha256', 'ownerSnapshotSha256', 'repository', 'targetUid', 'sources',
+              'mode', 'beforeSourceSha256', 'targetIdentity', 'hookUpdate'}
+    require(set(request) == fields and type(request['schema']) is int and request['schema'] == 2
+            and request['mode'] in {'plan', 'admit'}
+            and request['reviewEngineSourceSha256'] == request['activeSourceSha256'] == policy['sourceSha256'])
+    require(request['beforeSourceSha256'] is None or type(request['beforeSourceSha256']) is str
+            and re.fullmatch('[a-f0-9]{64}', request['beforeSourceSha256']))
+    require(request['mode'] != 'plan' or request['targetIdentity'] is request['hookUpdate'] is None)
+    base_request = {key: value for key,value in request.items() if key not in
+                    {'mode', 'beforeSourceSha256', 'targetIdentity', 'hookUpdate'}}
+    base_request['schema'] = 1
+    directory = POLICY.parent / 'review-requests'
+    outer_raw = work_execution_read(directory / (request['outerRequestSha256'] + '.json'), limit=OWNER_REVIEW_REQUEST_LIMIT)
+    outer = json.loads(outer_raw, object_pairs_hook=unique_object)
+    require(outer['request']['schema'] == 1 and outer['request']['mode'] == 'admit',
+            'initial instruction delivery requires original completed checkout admission')
+    checkout = outer['checkout']; target = checkout_request(checkout, policy)
+    base = POLICY.parent / 'checkouts' / 'codex' / checkout['checkoutId']
+    journal = base / 'renewal.json'
+    previous_raw = work_execution_read(journal, limit=OWNER_REVIEW_REQUEST_LIMIT) if journal.exists() else None
+    previous = json.loads(previous_raw, object_pairs_hook=unique_object) if previous_raw is not None else None
+    replay = previous is not None and previous.get('kind') == 'instruction-policy' and previous.get('requestSha256') == expected
+    require(previous is None or replay or previous.get('state') == 'complete', 'different checkout transaction pending')
+    if replay:
+        binding = previous['admissionBinding']
+    else:
+        binding = current_binding(request['ownerRelativeSource'], request['outerRequestSha256'])
+    helper.binding_shape(binding)
+    policy_bytes = work_execution_read(POLICY, limit=65536, mode=0o644)
+    completion_path = base / (target.name + '.json')
+    visible_path = INSTALL / 'checkout-receipts' / str(binding['uid']) / checkout['checkoutId'] / completion_path.name
+    completion = work_execution_read(completion_path, limit=OWNER_REVIEW_REQUEST_LIMIT)
+    def private_binding(relative, admission):
+        require(relative == request['ownerRelativeSource'] and admission == binding['outerRequestSha256']
+                and work_execution_read(POLICY, limit=65536, mode=0o644) == policy_bytes
+                and hashlib.sha256(outer_raw).hexdigest() == binding['bindingRecordSha256']
+                and work_execution_read(directory / (admission + '.json'), limit=OWNER_REVIEW_REQUEST_LIMIT) == outer_raw
+                and hashlib.sha256(completion).hexdigest() == binding['completionRecordSha256']
+                and work_execution_read(completion_path, limit=OWNER_REVIEW_REQUEST_LIMIT) == completion
+                and work_execution_read(visible_path, limit=OWNER_REVIEW_REQUEST_LIMIT, mode=0o440, gid=binding['uid']) == completion
+                and binding['activeSourceSha256'] == policy['sourceSha256'] and binding['uid'] == policy['agents']['codex']['uid']
+                and binding['target'] == str(target), 'instruction delivery binding changed')
+        return binding
+    plan = helper.provision_plan(base_request, policy, private_binding)
+    policy_sha = hashlib.sha256(plan['snapshot_bytes']).hexdigest()
+    destination = helper.policy_path(binding, POLICY.parent)
+    if destination.exists():
+        require(work_execution_read(destination, limit=helper.MAX_POLICY, mode=0o644) == plan['snapshot_bytes'],
+                'existing instruction policy semantics differ')
+    child_request = {'engineSourceSha256': policy['sourceSha256'], 'role':'codex', 'uid':binding['uid'],
+                     'checkoutId':checkout['checkoutId']}
+    identity = checkout_renewal_identity(child_request, checkout, policy)
+    try:
+        hook_update = request['hookUpdate'] if replay else checkout_instruction_hooks(
+            child_request, checkout, policy, 'plan', identity=identity, before_source=request['beforeSourceSha256'])
+    except CheckoutHookBlocked as error:
+        if request['mode'] != 'plan': raise
+        return {'status':'instruction-policy-blocked','missingPrerequisite':'managed-git-hooks',
+                'hookState':error.state,'accessGranted':False}
+    if request['mode'] == 'plan':
+        admission = {**request, 'mode':'admit', 'targetIdentity':identity, 'hookUpdate':hook_update,
+                     'beforeSourceSha256':hook_update['beforeSourceSha256']}
+        return {'status':'instruction-policy-planned','admission':admission,
+                'admissionRequestSha256':hashlib.sha256(encoded(admission)).hexdigest(), 'accessGranted':False}
+    require(request['targetIdentity'] == identity and request['hookUpdate'] == hook_update)
+    pending = {'schema':1,'kind':'instruction-policy','state':'pending','requestSha256':expected,
+        'request':request,'admissionBinding':binding,'instructionPolicySha256':policy_sha,
+        'targetIdentity':identity,'hookUpdate':hook_update,
+        'hookStageIdentity':previous.get('hookStageIdentity') if replay else None}
+    final = {**pending,'state':'complete'}
+    checkout_transaction_limit(pending,final,{**final,'hookStageIdentity':checkout_stage_bound()})
+    if replay:
+        instruction_delivery_record(previous,binding,policy_sha,complete=False)
+        require(previous in (pending,final))
+    else:
+        if previous_raw is not None:
+            path,raw = checkout_renewal_history(previous_raw);publish(path,raw,0o600)
+            replace_published(journal,encoded(pending),hashlib.sha256(previous_raw).hexdigest())
+        else:publish(journal,encoded(pending),0o600)
+    result = helper.provision(base_request,policy,private_binding,
+        reader=lambda path,limit,mode=0o644:work_execution_read(path,limit=limit,mode=mode),
+        publish=publish,ensure_dir=ensure_dir,policy_dir=POLICY.parent)
+    if pending['hookStageIdentity'] is None:
+        stage = checkout_instruction_hooks(child_request,checkout,policy,'stage',identity=identity,
+            before_source=request['beforeSourceSha256'],hook_update=hook_update,request_sha=expected)
+        staged={**pending,'hookStageIdentity':stage}
+        replace_published(journal,encoded(staged),hashlib.sha256(encoded(pending)).hexdigest())
+        pending=staged;final={**pending,'state':'complete'}
+    require(published_replay(journal,encoded(final if replay and previous['state']=='complete' else pending),0o600,gid=0))
+    operations = ('inspect',) if replay and previous['state'] == 'complete' else ('apply','verify')
+    for operation in operations:
+        checkout_instruction_hooks(child_request,checkout,policy,operation,identity=identity,
+            before_source=request['beforeSourceSha256'],hook_update=hook_update,
+            stage=pending['hookStageIdentity'],request_sha=expected)
+    private_binding(request['ownerRelativeSource'],request['outerRequestSha256'])
+    require(checkout_renewal_identity(child_request,checkout,policy)==identity)
+    replace_published(journal,encoded(final),hashlib.sha256(encoded(pending)).hexdigest())
+    return {**result,'status':'instruction-policy-delivery-complete','requestSha256':expected,
+            'gitHooksPathChanged':hook_update['beforeSha256']!=hook_update['afterSha256']}
+
+
 def instruction_policy_provision(request_path, expected):
     require(os.getuid() == os.geteuid() == 0, 'root policy provision required')
     policy, root = load()
@@ -1257,6 +1397,10 @@ def instruction_policy_provision(request_path, expected):
     require(hashlib.sha256(data).hexdigest() == expected,
             'policy request bytes differ from reviewed digest')
     request = json.loads(data, object_pairs_hook=unique_object)
+    require(type(request) is dict and type(request.get('schema')) is int and request['schema'] in {1,2})
+    if request['schema'] == 1:
+        return {'status':'instruction-policy-plan-required','requiredSchema':2,'requiredMode':'plan',
+                'installationChanged':False,'accessGranted':False}
     def current_binding(relative, admission):
         current, _ = load()
         require(current['sourceSha256'] == policy['sourceSha256']
@@ -1276,10 +1420,8 @@ def instruction_policy_provision(request_path, expected):
                     and dispatch in manifest['files']
                     and digest(immutable(root / dispatch)) == manifest['files'][dispatch],
                     'accepted Git hook dispatch source unavailable')
-            return helper.provision(request, policy, current_binding,
-                                    reader=lambda path, limit, mode=0o644: work_execution_read(
-                                        path, limit=limit, mode=mode),
-                                    publish=publish, ensure_dir=ensure_dir)
+            require(data == encoded(request))
+            return instruction_policy_delivery(request, expected, policy, helper, current_binding)
     except (helper.ContextDenied, OSError, ValueError, KeyError, UnicodeError) as error:
         raise Denied('Codex instruction policy provision refused') from error
 
@@ -1325,6 +1467,14 @@ def enter(role, relative, args):
     directory.fd = review_open_directory(target, uid)
     try:
         if role == 'codex':
+            if binding:
+                admitted = work_execution_json(POLICY.parent / 'review-requests' /
+                    (binding['outerRequestSha256'] + '.json'), limit=OWNER_REVIEW_REQUEST_LIMIT)
+                if admitted['request']['schema'] == 3:
+                    retained = os.fstat(directory.fd)
+                    identity = admitted['request']['targetIdentity']
+                    require((retained.st_dev, retained.st_ino) == (identity['device'], identity['inode']),
+                            'renewed target changed before instruction context')
             helper = instruction_context_helper(root)
             manifest_bytes = work_execution_read(POLICY, limit=65536, mode=0o644)
             manifest = json.loads(manifest_bytes, object_pairs_hook=unique_object)
@@ -2966,32 +3116,69 @@ def operator_commands():
     print(json.dumps({'status': 'command links installed', 'activation': 'unchanged'}))
 
 
+def checkout_provenance_path(path):
+    """Only fixed checkout projections and the owning renewal transaction."""
+    try:
+        parts = path.relative_to(INSTALL / 'checkout-receipts').parts
+        require(len(parts) == 3 and re.fullmatch(r'[1-9][0-9]{3,4}', parts[0]))
+        require(10000 <= int(parts[0]) <= 60000)
+        review_identifier(parts[1])
+        require(parts[2] in {slug + '.json' for slug in REVIEW_REPOSITORIES.values()})
+        return True
+    except (ValueError, Denied):
+        pass
+    try:
+        parts = path.relative_to(POLICY.parent / 'checkouts').parts
+        require(len(parts) == 3 and parts[0] in ROLES and parts[2] == 'renewal.json')
+        review_identifier(parts[1])
+        return True
+    except (ValueError, Denied):
+        return False
+
+
 def replace_published(path, data, expected):
     # Only fixed code, activation policy and fixed root provenance records may be exchanged.
     metadata = path.parent in {POLICY.parent / 'work-admissions' / 'acknowledged', POLICY.parent / 'work-artifacts', POLICY.parent / 'work-executions' / 'phases', POLICY.parent / 'native-reviews' / 'phases', POLICY.parent / 'input-grants'} and re.fullmatch(r'[a-f0-9]{64}\.json', path.name)
-    require(path in {POLICY, BROKER, SUDOERS, *[target for target, _ in source_effects()], *[Path('/usr/local/bin') / name for name in (*ROLES.values(), *HELPERS)], UPDATES, UPDATE_STATUS, UPDATE_SERVICE, UPDATE_TIMER, *[POLICY.parent / 'checkouts' / (role + '.json') for role in ROLES]} or review_record_path(path) or metadata)
+    require(path in {POLICY, BROKER, SUDOERS, *[target for target, _ in source_effects()], *[Path('/usr/local/bin') / name for name in (*ROLES.values(), *HELPERS)], UPDATES, UPDATE_STATUS, UPDATE_SERVICE, UPDATE_TIMER, *[POLICY.parent / 'checkouts' / (role + '.json') for role in ROLES]} or review_record_path(path) or checkout_provenance_path(path) or metadata)
     require(path != SUDOERS or UPGRADE.exists())
     immutable(path)
-    require(path.is_file() and path.stat().st_nlink == 1)
-    if path.read_bytes() == data:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        try: os.fsync(fd)
-        finally: os.close(fd)
-        sync_directory(path.parent)
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    mode = stat.S_IMODE(info.st_mode)
+    if published_replay(path, data, mode, gid=info.st_gid):
         return
     require(digest(path) == expected)
-    mode = path.stat().st_mode & 0o7777
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
+        original = os.fstat(stream.fileno()); pending = True; failure = None
         try:
+            os.fchown(stream.fileno(), info.st_uid, info.st_gid)
             os.fchmod(stream.fileno(), mode)
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
+            current = path.lstat()
+            require((current.st_dev, current.st_ino, current.st_mode, current.st_uid,
+                     current.st_gid, current.st_nlink) ==
+                    (info.st_dev, info.st_ino, info.st_mode, info.st_uid,
+                     info.st_gid, info.st_nlink) and digest(path) == expected,
+                    'publication compare-and-swap changed')
             os.replace(temporary, path)
+            pending = False
             sync_directory(path.parent)
+        except BaseException as error:
+            failure = error
+            raise
         finally:
-            temporary.unlink(missing_ok=True)
+            if pending:
+                try:
+                    named = temporary.lstat()
+                    require((named.st_dev, named.st_ino) == (original.st_dev, original.st_ino),
+                            'publication staging identity changed; retained')
+                    temporary.unlink()
+                except BaseException as cleanup:
+                    if failure is not None: raise WorkResourceError((failure, cleanup)) from cleanup
+                    raise
 
 
 def sync_directory(path):
@@ -4709,7 +4896,7 @@ def review_owner_validation(request_path, expected, mode, engine=None):
 
 def checkout_child(role, commit, resume, source_url=None, repository='RevealUIStudio/revealui', checkout_id=None, source_ref=None, work_pid=None, engine=None, snapshot_sha=None):
     require(checkout_id is None and source_ref is None or checkout_id is not None and review_ref(source_ref))
-    policy, _ = review_runtime(engine)
+    policy, engine_root = review_runtime(engine)
     kernel(role, policy)
     require(len(commit) == 40 and all(c in '0123456789abcdef' for c in commit))
     require(source_url in {None, 'https://github.com/RevealUIStudio/revealui.git'})
@@ -4739,6 +4926,76 @@ def checkout_child(role, commit, resume, source_url=None, repository='RevealUISt
         return result.stdout.strip()
     if checkout_id is not None:
         require(source_url is None)
+        if resume in {'identity', 'hooks-plan', 'hooks-stage', 'hooks-apply', 'hooks-verify', 'hooks-inspect'}:
+            fleet = home(role) / 'revealfleet'
+            descriptors = []
+            attachments = []
+            try:
+                fd = review_open_directory(fleet, os.getuid())
+                descriptors.append(fd)
+                root_info = os.fstat(fd)
+                require(stat.S_IMODE(root_info.st_mode) == 0o700)
+                for name in ('.reviews', target.parent.name, target.name, '.git'):
+                    parent = fd
+                    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                 dir_fd=parent)
+                    descriptors.append(fd)
+                    info = os.fstat(fd)
+                    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                            and not info.st_mode & 0o022)
+                    if name != '.git': require(stat.S_IMODE(info.st_mode) == 0o700)
+                    attachments.append((parent, name, info))
+                identity = lambda row: (row.st_dev, row.st_ino, row.st_mode, row.st_uid, row.st_gid)
+                require(identity(fleet.lstat()) == identity(root_info))
+                for parent, name, info in attachments:
+                    require(identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity(info))
+                target_info, git_info = (attachments[-2][2], attachments[-1][2])
+                observed_identity = {'device': target_info.st_dev, 'inode': target_info.st_ino,
+                                     'gitDevice': git_info.st_dev, 'gitInode': git_info.st_ino}
+                if resume == 'identity':
+                    print(json.dumps(observed_identity)); return
+                raw = sys.stdin.buffer.read(8193)
+                require(len(raw) <= 8192)
+                value = json.loads(raw, object_pairs_hook=unique_object)
+                require(type(value) is dict and set(value) == {'schema', 'beforeSourceSha256',
+                        'afterSourceSha256', 'targetIdentity', 'hookUpdate', 'hookStageIdentity', 'requestSha256'}
+                        and type(value['schema']) is int and value['schema'] == 1
+                        and value['afterSourceSha256'] == policy['sourceSha256']
+                        and value['targetIdentity'] == observed_identity)
+                helper = instruction_context_helper(engine_root)
+                try:
+                    if resume == 'hooks-plan':
+                        require(value['hookUpdate'] is value['hookStageIdentity'] is None)
+                        output, _, _ = helper.hook_config_projection(target, value['beforeSourceSha256'], value['afterSourceSha256'],
+                            target_fd=descriptors[-2], git_fd=descriptors[-1])
+                    elif resume == 'hooks-inspect':
+                        path = helper.inspect_git_hooks(target, target_fd=descriptors[-2])
+                        require(path == value['hookUpdate']['afterHooksPath'])
+                        output = {'gitHooksPath': path}
+                    else:
+                        require(value['hookUpdate']['beforeSourceSha256'] == value['beforeSourceSha256']
+                                and value['hookUpdate']['afterSourceSha256'] == value['afterSourceSha256'])
+                        output = helper.update_git_hooks(target, value['hookUpdate'], value['requestSha256'],
+                            resume.removeprefix('hooks-'), value['hookStageIdentity'],
+                            target_fd=descriptors[-2], git_fd=descriptors[-1])
+                except (helper.ContextDenied, OSError, ValueError, KeyError, UnicodeError) as error:
+                    if resume != 'hooks-plan':
+                        raise Denied('reviewed Git hook metadata transition refused') from error
+                    states = {
+                        'included local Git config requires separate review': 'nonlocal',
+                        'managed Git hook setting is foreign or ambiguous': 'foreign-or-ambiguous',
+                        'initial hook delivery requires explicitly unconfigured Git hooks': 'configured-or-foreign',
+                        'hook update changes unrelated Git configuration': 'unsupported-config-transform'}
+                    output = {'status': 'hook-policy-blocked', 'state': states.get(str(error), 'unavailable')}
+                require(identity(fleet.lstat()) == identity(root_info))
+                for parent, name, info in attachments:
+                    require(identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) == identity(info))
+                current_target, current_git = target.lstat(), (target / '.git').lstat()
+                require(observed_identity == {'device': current_target.st_dev, 'inode': current_target.st_ino,
+                    'gitDevice': current_git.st_dev, 'gitInode': current_git.st_ino})
+                print(json.dumps(output)); return
+            finally:
+                for fd in reversed(descriptors): os.close(fd)
         checkout_private_parents(role, target)
     if target.exists() or target.is_symlink():
         require(resume in {'resume', 'preserve'} and not target.is_symlink() and target.is_dir())
@@ -5162,12 +5419,519 @@ def checkout_input_grant(request, request_sha):
                           'currentAccessVerified': True, 'installationChanged': False, 'servicesChanged': False}))
 
 
+# A renewal is a new admission of an existing target, never a source delivery.
+CHECKOUT_RENEWAL_PLAN_FIELDS = {'schema', 'mode', 'priorAdmissionSha256', 'engineSourceSha256',
+                                'activeSourceSha256', 'sourceTransitionReceipts'}
+CHECKOUT_RENEWAL_PINS = ('activePolicySha256', 'priorBindingSha256', 'priorCompletionSha256',
+                         'priorVisibleCompletionSha256', 'priorInstructionPolicySha256',
+                         'priorInstructionPolicyRevision', 'targetIdentity', 'hookUpdate', 'priorRenewalHistorySha256')
+CHECKOUT_RENEWAL_FIELDS = {'schema', 'mode', 'engineSourceSha256', 'activeSourceSha256',
+    'role', 'uid', 'checkoutId', 'exportRequest', 'expectedExportId', 'expectedBundleSha256',
+    'priorAdmissionSha256', 'sourceTransitionReceipts', *CHECKOUT_RENEWAL_PINS}
+
+
+def checkout_binding(request, checkout, binding_bytes, completion_bytes, target):
+    return {'outerRequestSha256': hashlib.sha256(encoded(request)).hexdigest(),
+            'innerRequestSha256': hashlib.sha256(encoded(checkout)).hexdigest(),
+            'bindingRecordSha256': hashlib.sha256(binding_bytes).hexdigest(),
+            'completionRecordSha256': hashlib.sha256(completion_bytes).hexdigest(),
+            'activeSourceSha256': request['activeSourceSha256'],
+            'reviewEngineSourceSha256': request['engineSourceSha256'],
+            'ownerSnapshotSha256': checkout['ownerSnapshotSha256'],
+            'role': request['role'], 'uid': request['uid'], 'repository': checkout['repository'],
+            'checkoutId': checkout['checkoutId'], 'target': str(target)}
+
+
+def checkout_renewal_shape(request):
+    require(type(request) is dict and set(request) == CHECKOUT_RENEWAL_FIELDS)
+    require(type(request['schema']) is int and request['schema'] == 3
+            and request['mode'] in {'renewal-plan', 'renewal-admit'})
+    for key in ('engineSourceSha256', 'activeSourceSha256', 'priorAdmissionSha256'):
+        require(type(request[key]) is str and re.fullmatch('[a-f0-9]{64}', request[key]))
+    require(request['role'] == 'codex' and type(request['uid']) is int)
+    review_identifier(request['checkoutId'])
+    owner_export_request(request['exportRequest'])
+    for key in ('expectedExportId', 'expectedBundleSha256'):
+        require(type(request[key]) is str and re.fullmatch('[a-f0-9]{64}', request[key]))
+    chain = request['sourceTransitionReceipts']
+    require(type(chain) is list and 0 < len(chain) <= 16)
+    require(all(type(value) is str and re.fullmatch('[a-f0-9]{64}', value) for value in chain)
+            and len(set(chain)) == len(chain))
+    if request['mode'] == 'renewal-plan':
+        require(all(request[key] is None for key in CHECKOUT_RENEWAL_PINS))
+    else:
+        for key in CHECKOUT_RENEWAL_PINS[:6]:
+            require(type(request[key]) is str and re.fullmatch('[a-f0-9]{64}', request[key]))
+        checkout_identity_shape(request['targetIdentity'])
+        checkout_hook_projection_shape(request['hookUpdate'])
+        require(request['priorRenewalHistorySha256'] is None or type(request['priorRenewalHistorySha256']) is str
+                and re.fullmatch('[a-f0-9]{64}', request['priorRenewalHistorySha256']))
+
+
+def checkout_identity_shape(value):
+    require(type(value) is dict and set(value) == {'device', 'inode', 'gitDevice', 'gitInode'}
+            and all(type(v) is int and v > 0 for v in value.values()),
+            'private checkout identity projection differs')
+    return value
+
+
+def checkout_renewal_identity(request, checkout, policy):
+    command = review_child_command(request['engineSourceSha256'], 'checkout-owner-child',
+        request['role'], checkout['repository'], request['checkoutId'], checkout['expectedCommit'],
+        checkout['sourceRef'], 'identity', checkout['ownerSnapshotSha256'])
+    result = subprocess.run(command, cwd=home(request['role']) / 'revealfleet',
+        env=environment(policy, request['role']), stdin=subprocess.DEVNULL,
+        capture_output=True, timeout=30,
+        preexec_fn=lambda: drop_identity(policy['agents'][request['role']]['uid']))
+    require(result.returncode == 0 and len(result.stdout) <= 1024,
+            'existing private checkout custody unavailable')
+    return checkout_identity_shape(json.loads(result.stdout, object_pairs_hook=unique_object))
+
+
+def checkout_hook_projection_shape(value):
+    require(type(value) is dict and set(value) == {'schema', 'state', 'beforeSourceSha256',
+        'afterSourceSha256', 'beforeHooksPath', 'afterHooksPath', 'configIdentity', 'beforeSha256', 'afterSha256'})
+    require(type(value['schema']) is int and value['schema'] == 1
+            and value['state'] in {'managed', 'unconfigured'})
+    for key in ('beforeSha256', 'afterSha256', 'afterSourceSha256'):
+        require(type(value[key]) is str and re.fullmatch('[a-f0-9]{64}', value[key]))
+    require(value['beforeSourceSha256'] is None and value['state'] == 'unconfigured' or
+            type(value['beforeSourceSha256']) is str and re.fullmatch('[a-f0-9]{64}', value['beforeSourceSha256'])
+            and value['state'] == 'managed')
+    require(value['afterHooksPath'] == str(POLICY.parent / 'git-hooks' / value['afterSourceSha256'])
+            and value['beforeHooksPath'] == (None if value['beforeSourceSha256'] is None else
+                str(POLICY.parent / 'git-hooks' / value['beforeSourceSha256'])))
+    identity = value['configIdentity']
+    require(type(identity) is dict and set(identity) == {'device', 'inode', 'mode', 'uid', 'gid'}
+            and all(type(v) is int and 0 <= v < 2**64 for v in identity.values())
+            and identity['device'] > 0 and identity['inode'] > 0 and identity['mode'] in {0o600, 0o640, 0o644})
+    return value
+
+
+def checkout_hook_stage_shape(value):
+    require(type(value) is dict and set(value) == {'device', 'inode', 'mode', 'uid', 'gid', 'sha256'}
+            and all(type(value[k]) is int and 0 <= value[k] < 2**64 for k in ('device', 'inode', 'mode', 'uid', 'gid'))
+            and value['device'] > 0 and value['inode'] > 0 and value['mode'] in {0o600, 0o640, 0o644}
+            and type(value['sha256']) is str and re.fullmatch('[a-f0-9]{64}', value['sha256']))
+    return value
+
+
+def checkout_instruction_hooks(request, checkout, policy, operation, *, identity, before_source,
+                               hook_update=None, stage=None, request_sha=None):
+    require(operation in {'plan', 'stage', 'apply', 'verify', 'inspect'})
+    command = review_child_command(request['engineSourceSha256'], 'checkout-owner-child',
+        request['role'], checkout['repository'], request['checkoutId'], checkout['expectedCommit'],
+        checkout['sourceRef'], 'hooks-' + operation, checkout['ownerSnapshotSha256'])
+    payload = {'schema': 1, 'beforeSourceSha256': before_source,
+        'afterSourceSha256': policy['sourceSha256'], 'targetIdentity': identity,
+        'hookUpdate': hook_update, 'hookStageIdentity': stage,
+        'requestSha256': request_sha or hashlib.sha256(encoded(request)).hexdigest()}
+    result = subprocess.run(command, cwd=home(request['role']) / 'revealfleet',
+        env=environment(policy, request['role']), input=encoded(payload), capture_output=True,
+        timeout=60, preexec_fn=lambda: drop_identity(policy['agents'][request['role']]['uid']))
+    require(result.returncode == 0 and len(result.stdout) <= 8192,
+            'private Git hook setting is unavailable, foreign, ambiguous or changed')
+    output = json.loads(result.stdout, object_pairs_hook=unique_object)
+    if operation == 'plan':
+        if type(output) is dict and set(output) == {'status', 'state'} and output['status'] == 'hook-policy-blocked':
+            require(output['state'] in {'nonlocal', 'foreign-or-ambiguous', 'configured-or-foreign',
+                                       'unsupported-config-transform', 'unavailable'})
+            raise CheckoutHookBlocked(output['state'])
+        checkout_hook_projection_shape(output)
+        require((output['beforeSourceSha256'] == before_source or
+                 output['beforeSourceSha256'] is None and output['state'] == 'unconfigured')
+                and output['afterSourceSha256'] == policy['sourceSha256']
+                and output['configIdentity']['uid'] == request['uid'])
+    elif operation == 'inspect':
+        require(type(output) is dict and set(output) == {'gitHooksPath'}
+                and output['gitHooksPath'] == hook_update['afterHooksPath'])
+    else:
+        checkout_hook_stage_shape(output)
+        require(output['sha256'] == hook_update['afterSha256'] and output['uid'] == request['uid']
+                and output['mode'] == hook_update['configIdentity']['mode']
+                and output['gid'] == hook_update['configIdentity']['gid'])
+        if stage is not None: require(output == stage)
+    return output
+
+
+def checkout_renewal_lineage(request, prior_source, current):
+    previous = None
+    first = None
+    seen_sources = {prior_source}
+    for identifier in request['sourceTransitionReceipts']:
+        raw = work_execution_read(POLICY.parent / 'source-transitions' / (identifier + '.json'),
+                                  limit=2 * 1024 * 1024)
+        require(hashlib.sha256(raw).hexdigest() == identifier)
+        receipt = json.loads(raw, object_pairs_hook=unique_object)
+        require(type(receipt) is dict and set(receipt) == {'status', 'requestSha256', 'request'}
+                and receipt['status'] == 'complete' and raw == encoded(receipt))
+        transition = receipt['request']
+        require(type(transition) is dict and set(transition) == {'schema', 'mode', 'direction',
+            'engineSourceSha256', 'transitionNonce', 'sourceRoot', 'sourceFiles', 'before', 'after',
+            'beforeTransport', 'afterTransport', 'rollbackOf'})
+        require(type(transition['schema']) is int and transition['schema'] == 1
+                and transition['mode'] == 'source-only' and transition['direction'] == 'forward'
+                and transition['rollbackOf'] is None
+                and hashlib.sha256(encoded(transition)).hexdigest() == receipt['requestSha256'],
+                'renewal requires completed forward source-only lineage')
+        before, after = transition['before'], transition['after']
+        require(type(before) is dict and type(after) is dict
+                and set(before) == set(after) == {'policy', 'files', 'executableSha256'})
+        require(previous is None or before == previous, 'renewal source lineage is discontinuous')
+        require(before != after and before['executableSha256'] == after['executableSha256'])
+        if before['policy']['sourceSha256'] != after['policy']['sourceSha256']:
+            require(after['policy']['sourceSha256'] not in seen_sources,
+                    'renewal source lineage revisits an earlier generation')
+            seen_sources.add(after['policy']['sourceSha256'])
+        source_policy_identity(before['policy'], after['policy'], False)
+        for value in (before, after):
+            require(source_digest(value['files']) == value['policy']['sourceSha256'])
+            require(all(value['policy'][key] == current['policy'][key]
+                        for key in ('operatorUid', 'operatorHome', 'agents'))
+                    and value['executableSha256'] == current['executableSha256'],
+                    'renewal principal or vendor bindings changed')
+        require(transition['sourceFiles'] == after['files']
+                and transition['engineSourceSha256'] == after['policy']['sourceSha256'])
+        if first is None: first = before
+        previous = after
+    require(first['policy']['sourceSha256'] == prior_source and previous == current
+            and prior_source != current['policy']['sourceSha256'],
+            'renewal lineage does not bind prior and current generation')
+
+
+def checkout_renewal_history(raw):
+    """Existing review custody holds bounded, content-addressed old bytes."""
+    value = {'schema': 1, 'kind': 'checkout-renewal-history',
+             'recordSha256': hashlib.sha256(raw).hexdigest(),
+             'contentBase64': base64.b64encode(raw).decode('ascii')}
+    data = encoded(value)
+    require(len(data) <= OWNER_REVIEW_REQUEST_LIMIT)
+    return POLICY.parent / 'review-requests' / (hashlib.sha256(data).hexdigest() + '.json'), data
+
+
+def instruction_delivery_entry(path, request, checkout, binding, policy):
+    raw = work_execution_read(path, limit=OWNER_REVIEW_REQUEST_LIMIT)
+    require(published_replay(path, raw, 0o600, gid=0))
+    value = json.loads(raw, object_pairs_hook=unique_object)
+    helper = instruction_context_helper(INSTALL / 'agent-runtime' / policy['sourceSha256'])
+    reader = lambda path,limit,mode=0o644:work_execution_read(path,limit=limit,mode=mode)
+    snapshot_raw = reader(helper.policy_path(binding,POLICY.parent),helper.MAX_POLICY)
+    instruction_delivery_record(value,binding,hashlib.sha256(snapshot_raw).hexdigest())
+    try:
+        helper.policy_payload(json.loads(snapshot_raw,object_pairs_hook=unique_object),binding,
+                              reader=reader,policy_dir=POLICY.parent)
+        helper.verify_hooks(binding,reader=reader,policy_dir=POLICY.parent)
+    except helper.ContextDenied as error:
+        raise Denied('initial instruction policy or hooks differ') from error
+    child_request={'engineSourceSha256':policy['sourceSha256'],'role':'codex','uid':binding['uid'],
+                   'checkoutId':binding['checkoutId']}
+    require(checkout_renewal_identity(child_request,checkout,policy)==value['targetIdentity'])
+    checkout_instruction_hooks(child_request,checkout,policy,'inspect',identity=value['targetIdentity'],
+        before_source=value['hookUpdate']['beforeSourceSha256'],hook_update=value['hookUpdate'],
+        stage=value['hookStageIdentity'],request_sha=value['requestSha256'])
+
+
+def checkout_renewal_entry(request, checkout, binding, complete, policy):
+    """Ordinary entry never consumes an unfinished renewal transaction."""
+    base = POLICY.parent / 'checkouts' / request['role'] / request['checkoutId']
+    raw = work_execution_read(base / 'renewal.json', limit=OWNER_REVIEW_REQUEST_LIMIT)
+    renewal = json.loads(raw, object_pairs_hook=unique_object)
+    require(published_replay(base / 'renewal.json', raw, 0o600, gid=0),
+            'renewal completion durability unavailable')
+    require(type(renewal) is dict and set(renewal) == {'schema', 'kind', 'state', 'requestSha256',
+            'request', 'bindingRecordSha256', 'completionRecordSha256', 'visibleCompletionSha256',
+            'instructionPolicySha256', 'targetIdentity', 'hookStageIdentity'} and type(renewal['schema']) is int
+            and renewal['schema'] == 1 and renewal['kind'] == 'checkout-renewal' and renewal['state'] == 'complete'
+            and raw == encoded(renewal) and renewal['request'] == request
+            and renewal['requestSha256'] == binding['outerRequestSha256']
+            and renewal['bindingRecordSha256'] == binding['bindingRecordSha256']
+            and renewal['completionRecordSha256'] == binding['completionRecordSha256']
+            and renewal['visibleCompletionSha256'] == binding['completionRecordSha256']
+            and renewal['targetIdentity'] == request['targetIdentity'], 'checkout renewal is incomplete')
+    require(hashlib.sha256(work_execution_read(POLICY, limit=65536, mode=0o644)).hexdigest()
+            == request['activePolicySha256'], 'renewed runtime policy changed')
+    target = Path(binding['target'])
+    visible = INSTALL / 'checkout-receipts' / str(request['uid']) / request['checkoutId'] / (target.name + '.json')
+    info = immutable(visible).lstat()
+    require(info.st_gid == request['uid'] and stat.S_IMODE(info.st_mode) == 0o440
+            and work_execution_read(visible, limit=OWNER_REVIEW_REQUEST_LIMIT, mode=0o440,
+                                    gid=request['uid']) == encoded(complete),
+            'renewed visible completion differs')
+    helper = instruction_context_helper(INSTALL / 'agent-runtime' / policy['sourceSha256'])
+    reader = lambda path, limit, mode=0o644: work_execution_read(path, limit=limit, mode=mode)
+    policy_bytes = reader(helper.policy_path(binding, POLICY.parent), helper.MAX_POLICY)
+    require(hashlib.sha256(policy_bytes).hexdigest() == renewal['instructionPolicySha256'])
+    snapshot = json.loads(policy_bytes, object_pairs_hook=unique_object)
+    try:
+        helper.policy_payload(snapshot, binding, reader=reader, policy_dir=POLICY.parent)
+        helper.verify_hooks(binding, reader=reader, policy_dir=POLICY.parent)
+    except helper.ContextDenied as error:
+        raise Denied('renewed instruction policy or hooks differ') from error
+    require(snapshot['policyRevision'] == request['priorInstructionPolicyRevision'])
+    # The launch owner subsequently holds the target descriptor; this child
+    # validates that renewal still names the originally admitted private inode.
+    require(checkout_renewal_identity(request, checkout, policy) == request['targetIdentity'])
+    checkout_hook_stage_shape(renewal['hookStageIdentity'])
+    checkout_instruction_hooks(request, checkout, policy, 'inspect', identity=request['targetIdentity'],
+        before_source=request['hookUpdate']['beforeSourceSha256'], hook_update=request['hookUpdate'],
+        stage=renewal['hookStageIdentity'])
+
+
+def checkout_review_renewal(request, expected):
+    require(os.getuid() == os.geteuid() == 0, 'root checkout renewal required')
+    require(type(expected) is str and re.fullmatch('[a-f0-9]{64}', expected)
+            and hashlib.sha256(encoded(request)).hexdigest() == expected)
+    if request.get('mode') == 'renewal-plan':
+        require(set(request) == CHECKOUT_RENEWAL_PLAN_FIELDS and type(request['schema']) is int and request['schema'] == 3)
+        require(type(request['priorAdmissionSha256']) is str and re.fullmatch('[a-f0-9]{64}', request['priorAdmissionSha256']))
+        prior_raw = work_execution_read(POLICY.parent / 'review-requests' /
+            (request['priorAdmissionSha256'] + '.json'), limit=OWNER_REVIEW_REQUEST_LIMIT)
+        prior_value = json.loads(prior_raw, object_pairs_hook=unique_object)
+        require(type(prior_value) is dict and set(prior_value) == {'request', 'checkout'}
+                and type(prior_value['request']) is dict)
+        inherited = prior_value['request']
+        request = {**request, **{key: inherited[key] for key in
+            ('role', 'uid', 'checkoutId', 'exportRequest', 'expectedExportId', 'expectedBundleSha256')},
+            **{key: None for key in CHECKOUT_RENEWAL_PINS}}
+    checkout_renewal_shape(request)
+    engine = request['engineSourceSha256']
+    policy, root = review_runtime(engine)
+    require(request['engineSourceSha256'] == request['activeSourceSha256'] == policy['sourceSha256']
+            and request['uid'] == policy['agents']['codex']['uid'],
+            'renewal requires the current installed engine and principal')
+    require(os.environ.get('SUDO_UID') == str(policy['operatorUid']),
+            'authenticated operator required for renewal')
+    helper = instruction_context_helper(root)
+    reader = lambda path, limit, mode=0o644: work_execution_read(path, limit=limit, mode=mode)
+    def read(path):
+        if path.is_relative_to(INSTALL / 'checkout-receipts'):
+            return work_execution_read(path, limit=OWNER_REVIEW_REQUEST_LIMIT, mode=0o440, gid=request['uid'])
+        return work_execution_read(path, limit=OWNER_REVIEW_REQUEST_LIMIT)
+    directory = POLICY.parent / 'review-requests'
+    with immutable(POLICY.parent / 'provision.lock').open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current_bytes = work_execution_read(POLICY, limit=65536, mode=0o644)
+        current = json.loads(current_bytes, object_pairs_hook=unique_object)
+        require(current['policy'] == policy and not UPGRADE.exists())
+        prior_bytes = read(directory / (request['priorAdmissionSha256'] + '.json'))
+        prior_binding = json.loads(prior_bytes, object_pairs_hook=unique_object)
+        require(type(prior_binding) is dict and set(prior_binding) == {'request', 'checkout'})
+        prior, old_checkout = prior_binding['request'], prior_binding['checkout']
+        require(hashlib.sha256(encoded(prior)).hexdigest() == request['priorAdmissionSha256'])
+        require(type(prior['schema']) is int and
+                (prior['schema'] == 1 and prior['mode'] == 'admit' or
+                 prior['schema'] == 3 and prior['mode'] == 'renewal-admit'))
+        require(all(prior[key] == request[key] for key in
+            ('role', 'uid', 'checkoutId', 'exportRequest', 'expectedExportId', 'expectedBundleSha256')),
+            'renewal checkout identity or owner snapshot changed')
+        target = checkout_request(old_checkout, policy)
+        require(old_checkout['schema'] == 5 and old_checkout['role'] == request['role']
+                and old_checkout['targetUid'] == request['uid']
+                and old_checkout['checkoutId'] == request['checkoutId']
+                and old_checkout['activeSourceSha256'] == prior['activeSourceSha256']
+                and old_checkout['reviewEngineSourceSha256'] == prior['engineSourceSha256']
+                and old_checkout['ownerSnapshotSha256'] == prior['expectedExportId']
+                and old_checkout['bundleSha256'] == prior['expectedBundleSha256']
+                and all(old_checkout[key] == prior['exportRequest'][key]
+                        for key in ('repository', 'sourceRef', 'expectedCommit')))
+        checkout_renewal_lineage(request, prior['activeSourceSha256'], current)
+        base = POLICY.parent / 'checkouts' / request['role'] / request['checkoutId']
+        record = base / (target.name + '.json')
+        visible = INSTALL / 'checkout-receipts' / str(request['uid']) / request['checkoutId'] / record.name
+        transaction_path = base / 'renewal.json'
+        transaction = json.loads(read(transaction_path), object_pairs_hook=unique_object) if transaction_path.exists() else None
+        replay = transaction is not None and transaction.get('requestSha256') == expected
+        if transaction is not None:
+            require(replay or transaction.get('state') == 'complete', 'different checkout renewal pending')
+        old_complete = {'request': old_checkout, 'sourceSha256': prior['activeSourceSha256'],
+                        'reviewEngineSourceSha256': prior['engineSourceSha256'], 'state': 'complete'}
+        old_complete_bytes = encoded(old_complete)
+        old_context_binding = checkout_binding(prior, old_checkout, prior_bytes, old_complete_bytes, target)
+        old_policy_path = helper.policy_path(old_context_binding, POLICY.parent)
+        if not old_policy_path.exists():
+            require(request['mode'] == 'renewal-plan', 'prior instruction policy missing; renewal denied')
+            print(json.dumps({'status': 'renewal-blocked',
+                'missingPrerequisite': 'prior-instruction-policy',
+                'priorAdmissionSha256': request['priorAdmissionSha256'],
+                'owningOperation': 'instruction-policy-provision',
+                'installationChanged': False, 'accessGranted': False}))
+            return
+        old_policy_bytes = reader(old_policy_path, helper.MAX_POLICY)
+        old_policy = json.loads(old_policy_bytes, object_pairs_hook=unique_object)
+        try:
+            helper.policy_payload(old_policy, old_context_binding, reader=reader, policy_dir=POLICY.parent)
+        except helper.ContextDenied as error:
+            raise Denied('prior instruction policy unavailable for renewal') from error
+        identity = checkout_renewal_identity(request, old_checkout, policy)
+        if request['mode'] == 'renewal-admit':
+            require(request['targetIdentity'] == identity, 'reviewed private target inode changed')
+        old_transaction = transaction
+        if replay:
+            if request['priorRenewalHistorySha256'] is None:
+                old_transaction = None
+            else:
+                archived_raw = read(directory / (request['priorRenewalHistorySha256'] + '.json'))
+                require(hashlib.sha256(archived_raw).hexdigest() == request['priorRenewalHistorySha256'])
+                archived = json.loads(archived_raw, object_pairs_hook=unique_object)
+                require(type(archived) is dict and set(archived) == {'schema', 'kind', 'recordSha256', 'contentBase64'}
+                        and type(archived['schema']) is int and archived['schema'] == 1
+                        and archived['kind'] == 'checkout-renewal-history')
+                old_raw = base64.b64decode(archived['contentBase64'], validate=True)
+                require(hashlib.sha256(old_raw).hexdigest() == archived['recordSha256'])
+                old_transaction = json.loads(old_raw, object_pairs_hook=unique_object)
+        old_final = None
+        if prior['schema'] == 3:
+            checkout_renewal_shape(prior)
+            require(type(old_transaction) is dict)
+            checkout_hook_stage_shape(old_transaction['hookStageIdentity'])
+            old_final = {'schema': 1, 'kind': 'checkout-renewal', 'state': 'complete', 'requestSha256': request['priorAdmissionSha256'],
+                'request': prior, 'bindingRecordSha256': hashlib.sha256(prior_bytes).hexdigest(),
+                'completionRecordSha256': hashlib.sha256(old_complete_bytes).hexdigest(),
+                'visibleCompletionSha256': hashlib.sha256(old_complete_bytes).hexdigest(),
+                'instructionPolicySha256': hashlib.sha256(old_policy_bytes).hexdigest(),
+                'targetIdentity': prior['targetIdentity'], 'hookStageIdentity': old_transaction['hookStageIdentity']}
+            require(prior['targetIdentity'] == identity and old_transaction == old_final,
+                    'prior renewed private checkout or completion changed')
+        else:
+            if old_transaction is not None:
+                instruction_delivery_record(old_transaction, old_context_binding,
+                    hashlib.sha256(old_policy_bytes).hexdigest())
+                require(old_transaction['targetIdentity'] == identity)
+                old_final = old_transaction
+        history_sha = None if old_final is None else checkout_renewal_history(encoded(old_final))[0].stem
+        try:
+            hook_update = request['hookUpdate'] if replay else checkout_instruction_hooks(
+                request, old_checkout, policy, 'plan', identity=identity, before_source=prior['activeSourceSha256'])
+        except CheckoutHookBlocked as error:
+            if request['mode'] != 'renewal-plan': raise
+            print(json.dumps({'status':'renewal-blocked','missingPrerequisite':'managed-git-hooks',
+                'hookState':error.state,'priorAdmissionSha256':request['priorAdmissionSha256'],
+                'installationChanged':False,'accessGranted':False}))
+            return
+        require((hook_update['beforeSourceSha256'] == prior['activeSourceSha256'] or
+                 hook_update['beforeSourceSha256'] is None and hook_update['state'] == 'unconfigured')
+                and hook_update['afterSourceSha256'] == policy['sourceSha256'])
+        pins = {'activePolicySha256': hashlib.sha256(current_bytes).hexdigest(),
+                'priorBindingSha256': hashlib.sha256(prior_bytes).hexdigest(),
+                'priorCompletionSha256': hashlib.sha256(old_complete_bytes).hexdigest(),
+                'priorVisibleCompletionSha256': hashlib.sha256(old_complete_bytes).hexdigest(),
+                'priorInstructionPolicySha256': hashlib.sha256(old_policy_bytes).hexdigest(),
+                'priorInstructionPolicyRevision': old_policy['policyRevision'], 'targetIdentity': identity,
+                'hookUpdate': hook_update, 'priorRenewalHistorySha256': history_sha}
+        if not replay:
+            require(read(record) == old_complete_bytes and read(visible) == old_complete_bytes,
+                    'renewal prior root or visible completion changed')
+        if request['mode'] == 'renewal-plan':
+            require(not replay)
+            admission = {**request, **pins, 'mode': 'renewal-admit'}
+            checkout_transaction_limit(admission, {'request':admission,'checkout':{**old_checkout,
+                'activeSourceSha256':policy['sourceSha256'],'reviewEngineSourceSha256':engine}})
+            print(json.dumps({'status': 'renewal-planned', 'admission': admission,
+                'admissionRequestSha256': hashlib.sha256(encoded(admission)).hexdigest(),
+                'installationChanged': False, 'accessGranted': False}))
+            return
+        require(all(request[key] == value for key, value in pins.items()), 'renewal reviewed pins changed')
+        checkout = {**old_checkout, 'activeSourceSha256': policy['sourceSha256'],
+                    'reviewEngineSourceSha256': engine}
+        binding_bytes = encoded({'request': request, 'checkout': checkout})
+        complete = {'request': checkout, 'sourceSha256': policy['sourceSha256'],
+                    'reviewEngineSourceSha256': engine, 'state': 'complete'}
+        complete_bytes = encoded(complete)
+        new_binding = checkout_binding(request, checkout, binding_bytes, complete_bytes, target)
+        snapshot = {**old_policy, 'binding': new_binding}
+        new_policy_bytes = encoded(snapshot)
+        pending = {'schema': 1, 'kind': 'checkout-renewal', 'state': 'pending', 'requestSha256': expected, 'request': request,
+                   'bindingRecordSha256': hashlib.sha256(binding_bytes).hexdigest(),
+                   'completionRecordSha256': hashlib.sha256(complete_bytes).hexdigest(),
+                   'visibleCompletionSha256': hashlib.sha256(complete_bytes).hexdigest(),
+                   'instructionPolicySha256': hashlib.sha256(new_policy_bytes).hexdigest(),
+                   'targetIdentity': identity,
+                   'hookStageIdentity': transaction.get('hookStageIdentity') if replay else None}
+        if pending['hookStageIdentity'] is not None: checkout_hook_stage_shape(pending['hookStageIdentity'])
+        final = {**pending, 'state': 'complete'}
+        checkout_transaction_limit({'request':request,'checkout':checkout},complete,pending,final,
+                                   {**final,'hookStageIdentity':checkout_stage_bound()})
+        if replay:
+            require(transaction in (pending, final), 'renewal transaction differs from exact request')
+            for raw in (old_complete_bytes, old_policy_bytes,
+                        *([encoded(old_final)] if old_final is not None else [])):
+                path, archived = checkout_renewal_history(raw)
+                require(read(path) == archived, 'renewal archive missing or changed')
+        else:
+            archives = [checkout_renewal_history(raw) for raw in (old_complete_bytes, old_policy_bytes,
+                        *([encoded(transaction)] if transaction is not None else []))]
+            for path, archived in archives:
+                publish(path, archived, 0o600)
+            publish(directory / (expected + '.json'), binding_bytes, 0o600)
+            if transaction is None: publish(transaction_path, encoded(pending), 0o600)
+            else: replace_published(transaction_path, encoded(pending), hashlib.sha256(encoded(transaction)).hexdigest())
+        require(read(directory / (expected + '.json')) == binding_bytes)
+        require(checkout_renewal_identity(request, checkout, policy) == identity)
+        require(read(record) in (old_complete_bytes, complete_bytes)
+                and read(visible) in (old_complete_bytes, complete_bytes), 'renewal completion drift')
+        replace_published(record, complete_bytes, pins['priorCompletionSha256'])
+        checkout_visible_receipt(checkout, complete, policy, previous=pins['priorVisibleCompletionSha256'])
+        def private_binding(relative, admission):
+            require(relative == str(Path(request['exportRequest']['sourceRoot']).relative_to(
+                Path(policy['operatorHome']) / 'revealfleet')) and admission == expected)
+            require(work_execution_read(POLICY, limit=65536, mode=0o644) == current_bytes
+                    and read(record) == complete_bytes and read(visible) == complete_bytes
+                    and read(directory / (expected + '.json')) == binding_bytes
+                    and read(transaction_path) in (encoded(pending), encoded(final)),
+                    'renewal transaction binding changed')
+            return new_binding
+        provision = {'schema': 1, 'kind': 'codex-instruction-policy-provision',
+            'outerRequestSha256': expected,
+            'ownerRelativeSource': str(Path(request['exportRequest']['sourceRoot']).relative_to(
+                Path(policy['operatorHome']) / 'revealfleet')),
+            'activeSourceSha256': policy['sourceSha256'], 'reviewEngineSourceSha256': engine,
+            'ownerSnapshotSha256': checkout['ownerSnapshotSha256'], 'repository': checkout['repository'],
+            'targetUid': request['uid'], 'sources': []}
+        for row in old_policy['sources']:
+            body = reader(POLICY.parent / 'instruction-sources' / old_policy['policyRevision'] / row['name'], helper.MAX_SOURCE)
+            provision['sources'].append({**row, 'contentBase64': base64.b64encode(body).decode('ascii')})
+        try:
+            result = helper.provision(provision, policy, private_binding, reader=reader,
+                                      publish=publish, ensure_dir=ensure_dir, policy_dir=POLICY.parent)
+        except helper.ContextDenied as error:
+            raise Denied('renewed instruction policy publication refused') from error
+        require(result['policyRevision'] == request['priorInstructionPolicyRevision']
+                and result['policySnapshotSha256'] == pending['instructionPolicySha256'])
+        require(reader(helper.policy_path(new_binding, POLICY.parent), helper.MAX_POLICY) == new_policy_bytes)
+        private_binding(provision['ownerRelativeSource'], expected)
+        require(checkout_renewal_identity(request, checkout, policy) == identity)
+        if pending['hookStageIdentity'] is None:
+            stage = checkout_instruction_hooks(request, checkout, policy, 'stage', identity=identity,
+                before_source=hook_update['beforeSourceSha256'], hook_update=hook_update)
+            staged = {**pending, 'hookStageIdentity': stage}
+            replace_published(transaction_path, encoded(staged), hashlib.sha256(encoded(pending)).hexdigest())
+            pending = staged
+            final = {**pending, 'state': 'complete'}
+        # A successful durable root CAS is mandatory before conventional lock
+        # or private config publication. Exact readback repairs lost fsync ACK.
+        require(published_replay(transaction_path, encoded(final if replay and transaction.get('state') == 'complete' else pending), 0o600, gid=0))
+        operations = ('inspect',) if replay and transaction['state'] == 'complete' else ('apply','verify')
+        for operation in operations:
+            checkout_instruction_hooks(request, checkout, policy, operation, identity=identity,
+                before_source=hook_update['beforeSourceSha256'], hook_update=hook_update,
+                stage=pending['hookStageIdentity'])
+        require(checkout_renewal_identity(request, checkout, policy) == identity)
+        replace_published(transaction_path, encoded(final), hashlib.sha256(encoded(pending)).hexdigest())
+        print(json.dumps({'status': 'renewal-complete', 'admissionRequestSha256': expected,
+                          'target': str(target), 'activeSourceSha256': policy['sourceSha256'],
+                          'policySnapshotSha256': pending['instructionPolicySha256'],
+                          'privateWorkChanged': False, 'gitHooksPathChanged': True, 'otherGrantsRenewed': False}))
+
+
 def checkout_review_provision(request_path, expected):
     """Pinned plan/admission through existing checkout custody, no activation."""
     require(os.getuid() == os.geteuid() == 0)
     data = candidate_read(Path(request_path).parent, Path(request_path).name, OWNER_REVIEW_REQUEST_LIMIT)
     require(type(expected) is str and re.fullmatch('[a-f0-9]{64}', expected) and hashlib.sha256(data).hexdigest() == expected)
     request = json.loads(data, object_pairs_hook=unique_object)
+    if type(request) is dict and type(request.get('schema')) is int and request['schema'] == 3:
+        require(data == encoded(request))
+        return checkout_review_renewal(request, expected)
     if type(request) is dict and type(request.get('schema')) is int and request['schema'] == 2:
         require(data == encoded(request))
         return checkout_input_grant(request, expected)
@@ -5259,7 +6023,7 @@ def work_artifact_limits(request):
     return DAEMON_ARTIFACT_BYTES + DAEMON_MANIFEST_BYTES, DAEMON_ARTIFACT_REQUEST_BYTES, DAEMON_ARTIFACT_ENTRIES
 
 
-def checkout_visible_receipt(request, record, policy):
+def checkout_visible_receipt(request, record, policy, *, previous=None):
     """Owning checkout completion projection; private journal remains 0700/0600."""
     if request['schema'] not in {3, 4, 5}: return
     require(os.getuid() == os.geteuid() == 0)
@@ -5269,7 +6033,13 @@ def checkout_visible_receipt(request, record, policy):
     directory = INSTALL / 'checkout-receipts'; ensure_dir(directory)
     directory = directory / str(uid); ensure_dir(directory, mode=0o750, gid=uid)
     directory = directory / request['checkoutId']; ensure_dir(directory, mode=0o750, gid=uid)
-    publish(directory / (target.name + '.json'), encoded(record), 0o440, gid=uid)
+    path = directory / (target.name + '.json')
+    if previous is None:
+        publish(path, encoded(record), 0o440, gid=uid)
+    else:
+        info = immutable(path).lstat()
+        require(info.st_gid == uid and stat.S_IMODE(info.st_mode) == 0o440)
+        replace_published(path, encoded(record), previous)
 
 
 def work_artifact_checkout(request, policy, *, deadline=None):
@@ -8247,9 +9017,13 @@ def work_execution_shape(request):
     return request
 
 
-def work_execution_read(path, limit=WORK_EXECUTION_BYTES, mode=0o600, *, parent=None, expected=None):
+def work_execution_read(path, limit=WORK_EXECUTION_BYTES, mode=0o600, *, parent=None, expected=None, gid=0):
     """Bounded root metadata only; never traverse a principal's private source."""
     path = immutable(path)
+    require(type(gid) is int and (gid == 0 or mode == 0o440
+            and checkout_provenance_path(path)
+            and path.is_relative_to(INSTALL / 'checkout-receipts')
+            and path.relative_to(INSTALL / 'checkout-receipts').parts[0] == str(gid)))
     require((parent is None and expected is None) or
             (type(parent) is int and parent >= 0 and type(expected) is os.stat_result))
     resources = SimpleNamespace(leaf=None)
@@ -8257,7 +9031,7 @@ def work_execution_read(path, limit=WORK_EXECUTION_BYTES, mode=0o600, *, parent=
                  os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
     try:
         before = os.fstat(resources.leaf)
-        require(stat.S_ISREG(before.st_mode) and before.st_uid == before.st_gid == 0
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == 0 and before.st_gid == gid
                 and before.st_nlink == 1 and stat.S_IMODE(before.st_mode) == mode and before.st_size <= limit)
         def identity(info):
             return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink,
@@ -8266,7 +9040,7 @@ def work_execution_read(path, limit=WORK_EXECUTION_BYTES, mode=0o600, *, parent=
         data = work_read_regular_descriptor(resources.leaf, limit)
         after = os.fstat(resources.leaf)
         require(len(data) == before.st_size and len(data) <= limit and
-                identity(before) == identity(after) and after.st_uid == after.st_gid == 0)
+                identity(before) == identity(after) and after.st_uid == 0 and after.st_gid == gid)
     except BaseException as error:
         try: work_close_descriptors(resources, ('leaf',))
         except BaseException as cleanup: raise WorkResourceError((error, cleanup)) from cleanup
@@ -14598,7 +15372,7 @@ def main():
                                   input_grant=len(values) == 5)
         elif operation == 'checkout-owner-child' and len(values) == 7:
             role, repository, checkout_id, commit, source_ref, resume, snapshot = values
-            require(resume in {'fresh', 'resume', 'preserve', 'validate'})
+            require(resume in {'fresh', 'resume', 'preserve', 'validate', 'identity', 'hooks-plan', 'hooks-stage', 'hooks-apply', 'hooks-verify', 'hooks-inspect'})
             checkout_child(role, commit, resume, repository=repository, checkout_id=checkout_id,
                            source_ref=source_ref, engine=engine, snapshot_sha=snapshot)
         else:
@@ -14718,7 +15492,7 @@ def main():
         checkout_inputs_child(*args[:3], snapshot_sha=args[3] if len(args) == 4 else None)
     elif command == 'checkout-owner-child' and len(args) == 7:
         role, repository, checkout_id, commit, source_ref, resume, snapshot = args
-        require(resume in {'fresh', 'resume', 'preserve', 'validate'})
+        require(resume in {'fresh', 'resume', 'preserve', 'validate', 'identity', 'hooks-plan', 'hooks-stage', 'hooks-apply', 'hooks-verify', 'hooks-inspect'})
         checkout_child(role, commit, resume, repository=repository, checkout_id=checkout_id,
                        source_ref=source_ref, snapshot_sha=snapshot)
     elif command == 'enter' and len(args) >= 2:

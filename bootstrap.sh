@@ -917,10 +917,18 @@ def operation_check(operation, engine_sha):
         data = read_absolute(operation[1], MANIFEST_LIMIT)
         require(sha(data) == operation[2])
         request = json.loads(data, object_pairs_hook=unique_object)
-        require(type(request) is dict and type(request.get('schema')) is int and request['schema'] in {1, 2} and
+        require(type(request) is dict and type(request.get('schema')) is int and request['schema'] in {1, 2, 3} and
                 request.get('engineSourceSha256') == engine_sha)
         require(type(request.get('mode')) is str and request['mode'] in
-                ({'plan', 'admit'} if request['schema'] == 1 else {'input-plan', 'input-admit'}))
+                ({'plan', 'admit'} if request['schema'] == 1 else {'input-plan', 'input-admit'} if request['schema'] == 2 else {'renewal-plan', 'renewal-admit'}))
+        if request['schema'] == 3:
+            require(set(request) == ({'schema', 'mode', 'priorAdmissionSha256', 'engineSourceSha256',
+                'activeSourceSha256', 'sourceTransitionReceipts'} if request['mode'] == 'renewal-plan' else
+                {'schema', 'mode', 'engineSourceSha256', 'activeSourceSha256',
+                'role', 'uid', 'checkoutId', 'exportRequest', 'expectedExportId', 'expectedBundleSha256',
+                'priorAdmissionSha256', 'sourceTransitionReceipts', 'activePolicySha256',
+                'priorBindingSha256', 'priorCompletionSha256', 'priorVisibleCompletionSha256',
+                'priorInstructionPolicySha256', 'priorInstructionPolicyRevision', 'targetIdentity', 'hookUpdate', 'priorRenewalHistorySha256'}))
         return
     require(len(operation) == 3 and operation[0] == 'prepare' and valid_sha(operation[2]))
     data = read_absolute(operation[1], 512*1024)

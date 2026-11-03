@@ -1110,5 +1110,666 @@ class PublicationOwnership(unittest.TestCase):
             self.assertEqual(list(root.iterdir()),[])
 
 
+class CheckoutRenewalBoundary(unittest.TestCase):
+    """Synthetic custody only: real temp bytes/inodes, no root or vendor calls."""
+    def setUp(self):
+        self.stack = contextlib.ExitStack(); self.addCleanup(self.stack.close)
+        self.temp = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.root = Path(self.temp); self.install = self.root/'install'; self.install.mkdir()
+        self.etc = self.root/'etc'; self.etc.mkdir(); self.requests=self.etc/'review-requests';self.requests.mkdir()
+        self.state=self.root/'state'; self.state.mkdir(); self.runtime_file=self.etc/'runtime.json'
+        (self.etc/'provision.lock').touch()
+        self.uid=os.getuid(); self.gid=os.getgid(); self.role_uid=10042
+        self.files0={'shell/lib/agent-runtime.py':'1'*64}; self.files1={'shell/lib/agent-runtime.py':'2'*64}
+        for files in (self.files0,self.files1):
+            files.update({'shell/bin/rfx.sh':'6'*64,'shell/lib/codex-instruction-context.py':'7'*64,'shell/lib/codex-hook-dispatch.py':'8'*64})
+        self.source0=runtime.source_digest(self.files0);self.source1=runtime.source_digest(self.files1)
+        self.policy={'schema':2,'operatorUid':self.uid,'operatorHome':str(self.root/'operator'),
+                     'sourceSha256':self.source1,'agents':{'codex':{'uid':self.role_uid,'executable':'/vendor','sha256':'4'*64}}}
+        self.before={'policy':{**self.policy,'sourceSha256':self.source0},'files':self.files0,'executableSha256':{'codex':'4'*64}}
+        self.current={'policy':self.policy,'files':self.files1,'executableSha256':{'codex':'4'*64}}
+        self.runtime_file.write_bytes(runtime.encoded(self.current))
+        for name,value in [('POLICY',self.runtime_file),('INSTALL',self.install),('STATE',self.state),
+                           ('UPGRADE',self.etc/'upgrade.json'),('immutable',lambda p:Path(p)),
+                           ('environment',lambda *a:{}),('kernel',lambda *a:None)]:
+            self.stack.enter_context(patch.object(runtime,name,value))
+        self.stack.enter_context(patch.dict(os.environ,{'SUDO_UID':str(self.uid)}))
+        spec=importlib.util.spec_from_file_location('renewal_context',ROOT/'shell/lib/codex-instruction-context.py')
+        self.helper=importlib.util.module_from_spec(spec);spec.loader.exec_module(self.helper)
+        self.helper.POLICY_DIR=self.etc
+        self.stack.enter_context(patch.object(runtime,'instruction_context_helper',return_value=self.helper))
+        self.stack.enter_context(patch.object(runtime,'review_runtime',return_value=(self.policy,self.install)))
+        self.stack.enter_context(patch.object(runtime,'load',return_value=(self.policy,self.install)))
+        def reader(path,limit=1024*1024,mode=0o600,**kw):
+            raw=Path(path).read_bytes();runtime.require(len(raw)<=limit);return raw
+        self.stack.enter_context(patch.object(runtime,'work_execution_read',side_effect=reader))
+        def ensure(path,uid=0,mode=0o755,gid=None):
+            Path(path).mkdir(mode=mode,exist_ok=True)
+        self.stack.enter_context(patch.object(runtime,'ensure_dir',side_effect=ensure))
+        # A non-root fixture models only the fixed visible projection's GID.
+        # Dedicated publication assertions below verify fchown receives it.
+        original_lstat=Path.lstat
+        def lstat(path,*a,**kw):
+            row=original_lstat(path,*a,**kw)
+            if path.is_relative_to(self.install/'checkout-receipts'):
+                values=list(row);values[5]=self.role_uid;return os.stat_result(values)
+            return row
+        self.stack.enter_context(patch.object(Path,'lstat',lstat))
+        self.chown=self.stack.enter_context(patch.object(runtime.os,'fchown'))
+        self.stack.enter_context(patch.object(runtime.os,'getuid',return_value=0))
+        self.stack.enter_context(patch.object(runtime.os,'geteuid',return_value=0))
+        def replay(path,data,mode,**kw):
+            if Path(path).read_bytes()!=data:return False
+            runtime.sync_directory(Path(path).parent)
+            return True
+        self.stack.enter_context(patch.object(runtime,'published_replay',side_effect=replay))
+        self.target=runtime.checkout_target('codex','revealui-studio/revdev','renewal-test')
+        self.target.mkdir(parents=True,mode=0o700)
+        for p in [runtime.home('codex')/'revealfleet',self.target.parent.parent,self.target.parent]:p.chmod(0o700)
+        (self.target/'.git').mkdir(mode=0o700); (self.target/'.git/refs').mkdir();(self.target/'.git/objects').mkdir()
+        for name,body in [('tracked.txt',b'dirty work'),('untracked.txt',b'new work'),('.git/index',b'private index'),
+                          ('.git/config',('[core]\n\trepositoryformatversion = 0\n\tbare = false\n\thooksPath = '+str(self.etc/'git-hooks'/self.source0)+'\n[custom]\n\tunrelated = unchanged\n').encode()),('.git/refs/work',b'private ref'),('.git/HEAD',b'ref: refs/heads/work\n')]:
+            (self.target/name).write_bytes(body)
+        self.original_run=runtime.subprocess.run
+        def child(command,**kw):
+            if command[0]=='/usr/bin/git':return self.original_run(command,**kw)
+            mode=command[-2]
+            output=io.StringIO()
+            payload=json.loads(kw['input']) if 'input' in kw else None
+            if payload is not None:
+                for metadata in [payload.get('hookUpdate',{}).get('configIdentity') if payload.get('hookUpdate') else None,
+                                 payload.get('hookStageIdentity')]:
+                    if metadata is not None:metadata['uid']=self.uid
+            stream=SimpleNamespace(buffer=io.BytesIO(runtime.encoded(payload))) if payload is not None else sys.stdin
+            with patch.object(runtime.os,'getuid',return_value=self.uid),contextlib.redirect_stdout(output),\
+                 patch.object(runtime.sys,'stdin',stream),patch.dict(os.environ,{'HOME':str(runtime.home('codex'))}):
+                runtime.checkout_child('codex','a'*40,mode,repository='revealui-studio/revdev',
+                                       checkout_id='renewal-test',source_ref='refs/heads/work',engine=self.source1,snapshot_sha='b'*64)
+            value=json.loads(output.getvalue())
+            if mode=='hooks-plan':
+                if 'configIdentity' in value:value['configIdentity']['uid']=self.role_uid
+            elif mode.startswith('hooks-') and mode!='hooks-inspect':value['uid']=self.role_uid
+            return SimpleNamespace(returncode=0,stdout=runtime.encoded(value))
+        self.stack.enter_context(patch.object(runtime.subprocess,'run',side_effect=child))
+        export={'schema':2,'repository':'revealui-studio/revdev','sourceRoot':str(self.root/'operator/revealfleet/revdev'),
+                'sourceRef':'refs/heads/work','expectedCommit':'a'*40,'untracked':[],'evidence':[]}
+        self.prior={'schema':1,'mode':'admit','engineSourceSha256':self.source0,'activeSourceSha256':self.source0,
+            'role':'codex','uid':self.role_uid,'checkoutId':'renewal-test','exportRequest':export,
+            'expectedExportId':'b'*64,'expectedBundleSha256':'c'*64}
+        prefix='review-owner-exports/'+'b'*64+'/'
+        self.checkout={'schema':5,'role':'codex','repository':export['repository'],'checkoutId':'renewal-test',
+            'sourceRef':export['sourceRef'],'expectedCommit':export['expectedCommit'],'targetUid':self.role_uid,
+            'activeSourceSha256':self.source0,'reviewEngineSourceSha256':self.source0,
+            'ownerSnapshotSha256':'b'*64,'bundleSource':{'role':'operator','path':prefix+'source.bundle'},
+            'bundleSha256':'c'*64,'bundlePath':str(self.state/'source-bundles'/('c'*64+'.bundle')),
+            'inputs':[{'name':name,'sha256':'b'*64,'source':{'role':'operator','path':prefix+name}}
+                      for name in sorted(runtime.OWNER_EXPORT_FILES-{'source.bundle'})]}
+        self.old_binding=runtime.encoded({'request':self.prior,'checkout':self.checkout})
+        self.prior_sha=hashlib.sha256(runtime.encoded(self.prior)).hexdigest()
+        (self.requests/(self.prior_sha+'.json')).write_bytes(self.old_binding)
+        self.old_complete={'request':self.checkout,'sourceSha256':self.source0,'state':'complete','reviewEngineSourceSha256':self.source0}
+        self.base=self.etc/'checkouts/codex/renewal-test';self.base.mkdir(parents=True)
+        self.record=self.base/(self.target.name+'.json');self.record.write_bytes(runtime.encoded(self.old_complete));self.record.chmod(0o600)
+        self.visible=self.install/'checkout-receipts'/str(self.role_uid)/'renewal-test'/self.record.name
+        self.visible.parent.mkdir(parents=True);self.visible.write_bytes(self.record.read_bytes());self.visible.chmod(0o440)
+        binding=runtime.checkout_binding(self.prior,self.checkout,self.old_binding,self.record.read_bytes(),self.target)
+        workflow={'version':1,'repository':export['repository'],'rulesetId':None,'prefixes':['feat','fix','chore'],
+            'integrationRefs':['main','test'],'taskBranchSuffix':'short-description','prBase':'test','reviewOnly':True}
+        body=runtime.encoded(workflow);rows=[{'name':'operational-policy.json','sha256':hashlib.sha256(body).hexdigest()}]
+        revision=self.helper.source_revision(rows);self.sources=self.etc/'instruction-sources'/revision;self.sources.mkdir(parents=True)
+        (self.sources/'operational-policy.json').write_bytes(body)
+        payload=self.helper.assemble_payload(rows,{'operational-policy.json':body})
+        old_policy={'schema':1,'kind':'codex-instruction-policy','binding':binding,'policyRevision':revision,
+            'sources':rows,'payloadSha256':hashlib.sha256(payload).hexdigest()}
+        self.old_policy=self.helper.policy_path(binding,self.etc);self.old_policy.parent.mkdir()
+        self.old_policy.write_bytes(runtime.encoded(old_policy))
+        transition={'schema':1,'mode':'source-only','direction':'forward','engineSourceSha256':self.source1,
+            'transitionNonce':'e'*64,'sourceRoot':'/candidate','sourceFiles':self.files1,'before':self.before,
+            'after':self.current,'beforeTransport':'','afterTransport':'','rollbackOf':None}
+        self.transition=transition;self.chain_dir=self.etc/'source-transitions';self.chain_dir.mkdir()
+        chain=self.save_transition(transition)
+        self.plan={**self.prior,'schema':3,'mode':'renewal-plan','engineSourceSha256':self.source1,
+            'activeSourceSha256':self.source1,'priorAdmissionSha256':self.prior_sha,
+            'sourceTransitionReceipts':[chain],**{key:None for key in runtime.CHECKOUT_RENEWAL_PINS}}
+        self.plan={key:value for key,value in self.plan.items() if key in runtime.CHECKOUT_RENEWAL_PLAN_FIELDS}
+        self.original_bytes={str(p.relative_to(self.target)):p.read_bytes() for p in self.target.rglob('*') if p.is_file()}
+        self.original_inodes=(self.target.stat().st_ino,(self.target/'.git').stat().st_ino)
+
+    def save_transition(self,value):
+        receipt={'status':'complete','requestSha256':hashlib.sha256(runtime.encoded(value)).hexdigest(),'request':value}
+        raw=runtime.encoded(receipt);identifier=hashlib.sha256(raw).hexdigest();(self.chain_dir/(identifier+'.json')).write_bytes(raw)
+        return identifier
+
+    def call(self,request):
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            runtime.checkout_review_renewal(request,hashlib.sha256(runtime.encoded(request)).hexdigest())
+        return json.loads(output.getvalue())
+
+    def assert_private_unchanged(self):
+        current={str(p.relative_to(self.target)):p.read_bytes() for p in self.target.rglob('*') if p.is_file()}
+        for name,body in self.original_bytes.items():
+            if name!='.git/config':self.assertEqual(current[name],body)
+        config=current['.git/config'];original=self.original_bytes['.git/config']
+        # The only admitted private change is the exact managed path span.
+        if config!=original:
+            old=str(self.etc/'git-hooks'/self.source0).encode()
+            marker=b'\thooksPath = ';new=config.split(marker,1)[1].split(b'\n',1)[0]
+            self.assertEqual(config,original.replace(old,new,1))
+        for name,body in current.items():
+            if name not in self.original_bytes:
+                self.assertTrue(name.startswith('.git/revealfleet-instruction-hooks-') and name.endswith('.stage') or name=='.git/config.lock')
+                self.assertIn(b'hooksPath',body)
+        self.assertEqual(self.original_inodes,(self.target.stat().st_ino,(self.target/'.git').stat().st_ino))
+
+    def test_renewal_preserves_exact_private_bytes_and_current_entry_policy(self):
+        before=self.record.read_bytes();planned=self.call(self.plan);admit=planned['admission']
+        self.assertEqual(before,self.record.read_bytes());self.assertFalse((self.base/'renewal.json').exists())
+        result=self.call(admit);self.assertEqual(result['status'],'renewal-complete')
+        self.assertEqual(self.record.read_bytes(),self.visible.read_bytes())
+        self.assertEqual(stat.S_IMODE(self.visible.stat().st_mode),0o440)
+        self.assertIn(unittest.mock.call(unittest.mock.ANY,self.uid,self.role_uid),self.chown.call_args_list)
+        selected={};target=runtime.entry_checkout('codex','revdev',self.policy,result['admissionRequestSha256'],binding=selected)
+        self.assertEqual(target,self.target);self.assertEqual(selected['activeSourceSha256'],self.source1)
+        self.assertEqual(self.call(admit),result);self.assert_private_unchanged()
+        with self.assertRaisesRegex(runtime.Denied,'stale'):
+            runtime.entry_checkout('codex','revdev',self.policy,self.prior_sha,binding={})
+        archives=[json.loads(p.read_bytes()) for p in self.requests.glob('*.json') if 'contentBase64' in p.read_text()]
+        self.assertTrue(any(base64.b64decode(p['contentBase64'])==before for p in archives))
+
+    def test_missing_prior_policy_reports_blocked_without_private_reads(self):
+        self.old_policy.unlink()
+        with patch.object(runtime,'checkout_renewal_identity',side_effect=AssertionError('private access')):
+            result=self.call(self.plan)
+        self.assertEqual(result['missingPrerequisite'],'prior-instruction-policy')
+        self.assertFalse((self.base/'renewal.json').exists());self.assert_private_unchanged()
+
+    def test_reviewed_pin_drift_denies_before_transaction(self):
+        admit=self.call(self.plan)['admission']
+        for key in runtime.CHECKOUT_RENEWAL_PINS[:6]:
+            bad=copy.deepcopy(admit);bad[key]='0'*64
+            with self.subTest(pin=key),self.assertRaises(runtime.Denied):self.call(bad)
+        for key,value in [('uid',10043),('checkoutId','other'),('expectedExportId','0'*64),('expectedBundleSha256','0'*64),('engineSourceSha256','0'*64)]:
+            bad=copy.deepcopy(admit);bad[key]=value
+            with self.subTest(pin=key),self.assertRaises(runtime.Denied):self.call(bad)
+        bad=copy.deepcopy(admit);bad['targetIdentity']['inode']+=1
+        with self.assertRaises(runtime.Denied):self.call(bad)
+        self.assertFalse((self.base/'renewal.json').exists());self.assert_private_unchanged()
+
+    def test_source_lineage_rejects_foreign_rollback_vendor_and_gaps(self):
+        for kind in ['rollback','vendor','gap','status','wrong-source-map','request-type']:
+            value=copy.deepcopy(self.transition)
+            if kind=='rollback':value['direction']='rollback'
+            if kind=='vendor':value['before']['policy']['agents']['codex']['sha256']='0'*64
+            if kind=='gap':value['before']['policy']['sourceSha256']='0'*64
+            if kind=='status':value['mode']='registered-lifecycle-code'
+            if kind=='wrong-source-map':value['sourceFiles']={}
+            if kind=='request-type':value['schema']=True
+            plan=copy.deepcopy(self.plan);plan['sourceTransitionReceipts']=[self.save_transition(value)]
+            with self.subTest(kind=kind),self.assertRaises(runtime.Denied):self.call(plan)
+        for value in [[],[self.plan['sourceTransitionReceipts'][0]]*2,['a'*64]*17,[{}],True]:
+            plan=copy.deepcopy(self.plan);plan['sourceTransitionReceipts']=value
+            with self.subTest(chain=value),self.assertRaises(runtime.Denied):self.call(plan)
+        self.assert_private_unchanged()
+
+    def test_pending_policy_failure_denies_entry_then_exact_replay_finishes(self):
+        admit=self.call(self.plan)['admission'];identifier=hashlib.sha256(runtime.encoded(admit)).hexdigest()
+        original=self.helper.provision
+        with patch.object(self.helper,'provision',side_effect=OSError('policy publication fault')):
+            with self.assertRaises(OSError):self.call(admit)
+        self.assertEqual(json.loads((self.base/'renewal.json').read_bytes())['state'],'pending')
+        with self.assertRaisesRegex(runtime.Denied,'incomplete'):
+            runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={})
+        bad=copy.deepcopy(admit);bad['priorBindingSha256']='0'*64
+        with self.assertRaises(runtime.Denied):self.call(bad)
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+    def test_interrupted_each_cas_resumes_and_preserves_private_target(self):
+        admit=self.call(self.plan)['admission'];original=runtime.replace_published
+        for fault_path in [self.record,self.visible,self.base/'renewal.json']:
+            # Advance one phase per injected fault; replay may see before/after.
+            def fail(path,*args,**kwargs):
+                if path==fault_path:raise OSError('injected CAS fault')
+                return original(path,*args,**kwargs)
+            with patch.object(runtime,'replace_published',side_effect=fail):
+                with self.subTest(path=fault_path),self.assertRaises(OSError):self.call(admit)
+            self.assertEqual(json.loads((self.base/'renewal.json').read_bytes())['state'],'pending')
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+    def test_interrupted_create_publications_replay_and_deny_drift(self):
+        admit=self.call(self.plan)['admission'];original=runtime.publish
+        # Archive, immutable admission, intent, hooks, then policy snapshot.
+        predicates=[lambda p:p.parent==self.requests,
+                    lambda p:p==self.requests/(hashlib.sha256(runtime.encoded(admit)).hexdigest()+'.json'),
+                    lambda p:p==self.base/'renewal.json',
+                    lambda p:p.is_relative_to(self.etc/'git-hooks'),
+                    lambda p:p.is_relative_to(self.etc/'instruction-policies')]
+        for predicate in predicates:
+            def fail(path,*args,**kw):
+                if predicate(path):raise OSError('injected create publication fault')
+                return original(path,*args,**kw)
+            with patch.object(runtime,'publish',side_effect=fail):
+                with self.assertRaises(OSError):self.call(admit)
+            self.assert_private_unchanged()
+        retained=self.visible.read_bytes();self.visible.chmod(0o640);self.visible.write_bytes(b'foreign completion');self.visible.chmod(0o440)
+        with self.assertRaises(runtime.Denied):self.call(admit)
+        self.visible.chmod(0o640);self.visible.write_bytes(retained);self.visible.chmod(0o440)
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+    def test_lineage_order_and_full_active_policy_pins(self):
+        middle_files={'shell/lib/agent-runtime.py':'3'*64};middle_source=runtime.source_digest(middle_files)
+        middle={'policy':{**self.policy,'sourceSha256':middle_source},'files':middle_files,
+                'executableSha256':self.current['executableSha256']}
+        left={**self.transition,'after':middle,'sourceFiles':middle_files,'engineSourceSha256':middle_source}
+        right={**self.transition,'before':middle}
+        chain=[self.save_transition(left),self.save_transition(right)]
+        plan={**self.plan,'sourceTransitionReceipts':chain}
+        self.assertEqual(self.call(plan)['status'],'renewal-planned')
+        with self.assertRaises(runtime.Denied):self.call({**plan,'sourceTransitionReceipts':list(reversed(chain))})
+        admit=self.call(plan)['admission']
+        self.runtime_file.write_bytes(self.runtime_file.read_bytes()+b' ')
+        with self.assertRaises(runtime.Denied):self.call(admit)
+        self.assertFalse((self.base/'renewal.json').exists())
+
+    def test_bootstrap_only_admits_closed_renewal_operation(self):
+        import ast
+        source=(ROOT/'bootstrap.sh').read_text()
+        start=source.index('def operation_check(');end=source.index('\n\ndef descend(',start)
+        namespace={'require':runtime.require,'valid_sha':lambda value:type(value) is str and len(value)==64,
+                   'json':json,'unique_object':runtime.unique_object,'MANIFEST_LIMIT':1024*1024,
+                   'sha':lambda data:hashlib.sha256(data).hexdigest()}
+        exec(compile(ast.parse(source[start:end]),'<bootstrap operation owner>','exec'),namespace)
+        for mode in ['renewal-plan','renewal-admit','admit','input-admit','arbitrary']:
+            request={**(self.call(self.plan)['admission'] if mode=='renewal-admit' else self.plan),'mode':mode};raw=runtime.encoded(request)
+            namespace['read_absolute']=lambda *a:raw
+            invoke=lambda:namespace['operation_check'](['checkout-review-provision','/request',hashlib.sha256(raw).hexdigest()],self.source1)
+            if mode in {'renewal-plan','renewal-admit'}:invoke()
+            else:
+                with self.assertRaises(runtime.Denied):invoke()
+        raw=runtime.encoded({**self.plan,'unreviewed':True});namespace['read_absolute']=lambda *a:raw
+        with self.assertRaises(runtime.Denied):
+            namespace['operation_check'](['checkout-review-provision','/request',hashlib.sha256(raw).hexdigest()],self.source1)
+
+    def test_next_generation_renews_same_private_target_and_archives_previous_final(self):
+        first=self.call(self.plan)['admission'];result=self.call(first)
+        prior_final=(self.base/'renewal.json').read_bytes()
+        before=copy.deepcopy(self.current);files={'shell/lib/agent-runtime.py':'5'*64};source=runtime.source_digest(files)
+        policy={**self.policy,'sourceSha256':source}
+        current={'policy':policy,'files':files,'executableSha256':before['executableSha256']}
+        transition={**self.transition,'before':before,'after':current,'sourceFiles':files,'engineSourceSha256':source}
+        chain=self.save_transition(transition);self.runtime_file.write_bytes(runtime.encoded(current))
+        plan={'schema':3,'mode':'renewal-plan','engineSourceSha256':source,'activeSourceSha256':source,
+              'priorAdmissionSha256':result['admissionRequestSha256'],'sourceTransitionReceipts':[chain]}
+        with patch.object(runtime,'review_runtime',return_value=(policy,self.install)),patch.object(runtime,'load',return_value=(policy,self.install)):
+            admit=self.call(plan)['admission'];self.assertEqual(self.call(admit)['status'],'renewal-complete')
+            self.assertEqual(self.call(admit)['status'],'renewal-complete')
+        archive,raw=runtime.checkout_renewal_history(prior_final)
+        self.assertEqual(archive.read_bytes(),raw);self.assert_private_unchanged()
+
+    def test_completed_entry_rejects_missing_policy_hooks_and_changed_visible_receipt(self):
+        admit=self.call(self.plan)['admission'];result=self.call(admit);identifier=result['admissionRequestSha256']
+        snapshot=self.etc/'instruction-policies'/(identifier+'.json');raw=snapshot.read_bytes();snapshot.unlink()
+        with self.assertRaises(FileNotFoundError):runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={})
+        snapshot.write_bytes(raw)
+        hook=self.etc/'git-hooks'/self.source1/'pre-push';body=hook.read_bytes();hook.write_bytes(b'foreign hook')
+        with self.assertRaises(runtime.Denied):runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={})
+        hook.write_bytes(body);self.visible.chmod(0o640);self.visible.write_bytes(b'foreign visible completion');self.visible.chmod(0o440)
+        with self.assertRaises(runtime.Denied):runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={})
+        self.assert_private_unchanged()
+
+    def test_final_completion_sync_failure_denies_until_durable_readback(self):
+        admit=self.call(self.plan)['admission'];identifier=hashlib.sha256(runtime.encoded(admit)).hexdigest()
+        original=runtime.sync_directory
+        def fail(path):
+            transaction=self.base/'renewal.json'
+            if path==self.base and transaction.exists() and json.loads(transaction.read_bytes())['state']=='complete':
+                raise OSError('final directory sync uncertainty')
+            return original(path)
+        with patch.object(runtime,'sync_directory',side_effect=fail):
+            with self.assertRaises(OSError):self.call(admit)
+            self.assertEqual(json.loads((self.base/'renewal.json').read_bytes())['state'],'complete')
+            with self.assertRaises(OSError):runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={})
+        self.assertEqual(self.call(admit)['status'],'renewal-complete')
+        self.assertEqual(runtime.entry_checkout('codex','revdev',self.policy,identifier,binding={}),self.target)
+        self.assert_private_unchanged()
+
+    def test_substituted_target_or_git_inode_and_source_bytes_deny(self):
+        admit=self.call(self.plan)['admission']
+        git=self.target/'.git';git.rename(self.target/'.git-retained');git.mkdir(mode=0o700)
+        with self.assertRaises(runtime.Denied):self.call(admit)
+        git.rmdir();(self.target/'.git-retained').rename(git)
+        path=self.sources/'operational-policy.json';path.write_bytes(b'changed policy')
+        with self.assertRaises(runtime.Denied):self.call(admit)
+        self.assertFalse((self.base/'renewal.json').exists())
+
+    def prepare_initial_policy(self):
+        prior={**self.prior,'activeSourceSha256':self.source1,'engineSourceSha256':self.source1}
+        checkout={**self.checkout,'activeSourceSha256':self.source1,'reviewEngineSourceSha256':self.source1}
+        admission=hashlib.sha256(runtime.encoded(prior)).hexdigest()
+        raw=runtime.encoded({'request':prior,'checkout':checkout});(self.requests/(admission+'.json')).write_bytes(raw)
+        complete={'request':checkout,'sourceSha256':self.source1,'reviewEngineSourceSha256':self.source1,'state':'complete'}
+        self.record.write_bytes(runtime.encoded(complete));self.visible.chmod(0o640);self.visible.write_bytes(self.record.read_bytes());self.visible.chmod(0o440)
+        config=self.target/'.git/config';body=config.read_bytes()
+        body=body.replace(b'\thooksPath = '+str(self.etc/'git-hooks'/self.source0).encode()+b'\n',b'');config.write_bytes(body)
+        source=self.sources/'operational-policy.json';source_body=source.read_bytes()
+        request={'schema':2,'kind':'codex-instruction-policy-provision','mode':'plan',
+            'outerRequestSha256':admission,'ownerRelativeSource':'revdev','activeSourceSha256':self.source1,
+            'reviewEngineSourceSha256':self.source1,'ownerSnapshotSha256':'b'*64,'repository':'revealui-studio/revdev',
+            'targetUid':self.role_uid,'beforeSourceSha256':None,'targetIdentity':None,'hookUpdate':None,
+            'sources':[{'name':'operational-policy.json','sha256':hashlib.sha256(source_body).hexdigest(),
+                        'contentBase64':base64.b64encode(source_body).decode()}]}
+        def binding(relative,selected):
+            result={};runtime.entry_checkout('codex',relative,self.policy,selected,binding=result);return result
+        def call(value):
+            return runtime.instruction_policy_delivery(value,hashlib.sha256(runtime.encoded(value)).hexdigest(),
+                                                       self.policy,self.helper,binding)
+        return request,call,body
+
+    def test_initial_policy_unconfigured_plan_and_recoverable_delivery_share_owner(self):
+        request,call,before=self.prepare_initial_policy()
+        planned=call(request);self.assertEqual(planned['admission']['hookUpdate']['state'],'unconfigured')
+        self.assertFalse((self.base/'renewal.json').exists());self.assertEqual((self.target/'.git/config').read_bytes(),before)
+        admit=planned['admission']
+        with patch.object(self.helper,'provision',side_effect=OSError('initial policy fault')):
+            with self.assertRaises(OSError):call(admit)
+        with self.assertRaises((runtime.Denied,OSError)):
+            runtime.entry_checkout('codex','revdev',self.policy,admit['outerRequestSha256'],binding={})
+        self.assertEqual(call(admit)['status'],'instruction-policy-delivery-complete')
+        self.assertEqual(call(admit)['status'],'instruction-policy-delivery-complete')
+        self.assertEqual(runtime.entry_checkout('codex','revdev',self.policy,admit['outerRequestSha256'],binding={}),self.target)
+        after=(self.target/'.git/config').read_bytes()
+        self.assertEqual(after,before+b'[core]\n\thooksPath = '+str(self.etc/'git-hooks'/self.source1).encode()+b'\n')
+        self.original_bytes['.git/config']=after;self.assert_private_unchanged()
+        self.assert_real_context(admit['outerRequestSha256'])
+        config=self.target/'.git/config';changed=config.read_bytes()+b'\n[user]\n\tname = edited after initial delivery\n'
+        config.write_bytes(changed)
+        self.assertEqual(call(admit)['status'],'instruction-policy-delivery-complete')
+        self.assertEqual(config.read_bytes(),changed)
+
+    def test_real_context_consumer_accepts_renewed_effective_hooks(self):
+        admit=self.call(self.plan)['admission'];result=self.call(admit)
+        self.assert_real_context(result['admissionRequestSha256'])
+
+    def assert_real_context(self, admission):
+        binding={}
+        runtime.entry_checkout('codex','revdev',self.policy,admission,binding=binding)
+        snapshot_path=self.helper.policy_path(binding,self.etc);snapshot_raw=snapshot_path.read_bytes();snapshot=json.loads(snapshot_raw)
+        reader=lambda path,limit,mode=0o644:Path(path).read_bytes()
+        payload=self.helper.policy_payload(snapshot,binding,reader=reader,policy_dir=self.etc)
+        original_hooks=self.helper.git_hooks_path
+        with patch.object(self.helper,'git_hooks_path',side_effect=lambda b,policy_dir=self.etc:original_hooks(b,policy_dir)):
+            hooks,hashes=self.helper.verify_hooks(binding,reader=reader,policy_dir=self.etc)
+            context=self.etc/'launch-contexts'
+            fd=os.open(self.target,os.O_RDONLY|os.O_DIRECTORY|os.O_CLOEXEC)
+            original_fstat=os.fstat
+            def principal_stat(number):
+                row=original_fstat(number)
+                if number==fd:
+                    values=list(row);values[4]=self.role_uid;return os.stat_result(values)
+                return row
+            try:
+                with patch.object(self.helper.os,'fstat',side_effect=principal_stat):
+                    identifier=self.helper.prepare(binding,fd,self.runtime_file.read_bytes(),'6'*64,'7'*64,
+                        reader=reader,publish=runtime.publish,ensure_dir=runtime.ensure_dir,
+                        policy_file=snapshot_path,context_dir=context)
+            finally:os.close(fd)
+            with patch.object(runtime.os,'geteuid',return_value=self.role_uid),patch.dict(os.environ,{'HOME':str(runtime.home('codex'))}):
+                consumed=self.helper.consume_record(identifier,reader=reader,policy_file=snapshot_path,
+                    context_dir=context,runtime_file=self.runtime_file,uid=self.role_uid,cwd=self.target)
+        self.assertEqual(consumed['payload'].encode(),payload);self.assert_private_unchanged()
+
+    def test_completed_entry_permits_unrelated_private_config_changes(self):
+        admit=self.call(self.plan)['admission'];result=self.call(admit)
+        config=self.target/'.git/config';changed=config.read_bytes()+b'\n[user]\n\tname = changed identity\n'
+        temporary=self.target/'.git/new-config';temporary.write_bytes(changed);temporary.chmod(0o644);temporary.replace(config)
+        self.assertEqual(runtime.entry_checkout('codex','revdev',self.policy,result['admissionRequestSha256'],binding={}),self.target)
+        self.assertEqual(self.call(admit)['status'],'renewal-complete')
+        self.assertEqual(config.read_bytes(),changed)
+
+    def test_full_git_parser_rejects_unconfigured_continuation_semantic_change(self):
+        for suffix in [b'\\',b'\\\n']:
+            request,call,_=self.prepare_initial_policy();config=self.target/'.git/config'
+            original=b'[core]\n\tother = value'+suffix;config.write_bytes(original)
+            with self.subTest(suffix=suffix):
+                self.assertEqual(call(request)['hookState'],'unsupported-config-transform')
+            self.assertEqual(config.read_bytes(),original);self.assertFalse((self.base/'renewal.json').exists())
+
+    def test_foreign_ambiguous_and_lookalike_hook_config_stays_unchanged(self):
+        config=self.target/'.git/config';original=config.read_bytes();old=str(self.etc/'git-hooks'/self.source0).encode()
+        variants=[original+b'\n# unrelated '+old+b'\n',original+b'\n[other]\n\tpath = '+old+b'\n',
+                  original+b'\n[core]\n\thooksPath = '+old+b'\n',original.replace(old,b'/foreign/hooks'),
+                  original+b'\n[include]\n\tpath = local-extra\n']
+        for body in variants:
+            config.write_bytes(body)
+            with self.subTest(body=body):
+                self.assertIn(self.call(self.plan)['hookState'],{'foreign-or-ambiguous','nonlocal'})
+            self.assertEqual(config.read_bytes(),body);self.assertFalse((self.base/'renewal.json').exists())
+        config.write_bytes(original)
+
+    def test_private_hook_read_rejects_fifo_without_blocking(self):
+        config=self.target/'.git/config';original=config.read_bytes();config.unlink();os.mkfifo(config,0o600)
+        self.assertEqual(self.call(self.plan)['hookState'],'unavailable')
+        self.assertTrue(stat.S_ISFIFO(config.lstat().st_mode));config.unlink();config.write_bytes(original)
+
+    def test_private_git_swap_before_stage_effect_preserves_foreign_config(self):
+        admit=self.call(self.plan)['admission'];original_update=self.helper.update_git_hooks
+        original=self.target/'.git';retained=self.target/'.git-retained'
+        def swapped(target,*args,**kw):
+            original.rename(retained);original.mkdir(mode=0o700)
+            (original/'config').write_bytes(b'foreign config must survive')
+            return original_update(target,*args,**kw)
+        with patch.object(self.helper,'update_git_hooks',side_effect=swapped):
+            with self.assertRaises((runtime.Denied,self.helper.ContextDenied)):self.call(admit)
+        self.assertEqual((original/'config').read_bytes(),b'foreign config must survive')
+        self.assertEqual(list(original.iterdir()),[original/'config'])
+        (original/'config').unlink();original.rmdir();retained.rename(original)
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+    def test_hook_stage_root_ack_lock_and_config_interruptions_replay(self):
+        admit=self.call(self.plan)['admission'];original_update=self.helper.update_git_hooks
+        before=(self.target/'.git/config').read_bytes()
+        # Lost child stage response: complete request-bound stage may be
+        # observed again only while the original config is unchanged.
+        def staged_lost(target,projection,request_sha,operation,*args,**kw):
+            result=original_update(target,projection,request_sha,operation,*args,**kw)
+            if operation=='stage':raise OSError('stage child response lost')
+            return result
+        with patch.object(self.helper,'update_git_hooks',side_effect=staged_lost):
+            with self.assertRaises((OSError,runtime.Denied)):self.call(admit)
+        self.assertIsNone(json.loads((self.base/'renewal.json').read_bytes())['hookStageIdentity'])
+        self.assertEqual((self.target/'.git/config').read_bytes(),before)
+        # Root now records that stage before asking for any private effect.
+        def after_ack(target,projection,request_sha,operation,*args,**kw):
+            if operation=='apply':raise OSError('child stopped after root stage acknowledgement')
+            return original_update(target,projection,request_sha,operation,*args,**kw)
+        with patch.object(self.helper,'update_git_hooks',side_effect=after_ack):
+            with self.assertRaises((OSError,runtime.Denied)):self.call(admit)
+        self.assertIsNotNone(json.loads((self.base/'renewal.json').read_bytes())['hookStageIdentity'])
+        original_sync=self.helper.os.fsync
+        def lock_sync(fd):
+            if (self.target/'.git/config.lock').exists():raise OSError('child stopped after config lock rename')
+            return original_sync(fd)
+        with patch.object(self.helper.os,'fsync',side_effect=lock_sync):
+            with self.assertRaises((OSError,runtime.Denied)):self.call(admit)
+        self.assertTrue((self.target/'.git/config.lock').exists());self.assertEqual((self.target/'.git/config').read_bytes(),before)
+        def config_sync(fd):
+            if (self.target/'.git/config').read_bytes()!=before:raise OSError('child stopped after config rename')
+            return original_sync(fd)
+        with patch.object(self.helper.os,'fsync',side_effect=config_sync):
+            with self.assertRaises((OSError,runtime.Denied)):self.call(admit)
+        self.assertFalse((self.target/'.git/config.lock').exists())
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+    def test_renewal_explicitly_reviews_first_hooks_when_prior_policy_exists(self):
+        config=self.target/'.git/config';old=str(self.etc/'git-hooks'/self.source0).encode()
+        before=config.read_bytes().replace(b'\thooksPath = '+old+b'\n',b'');config.write_bytes(before)
+        admit=self.call(self.plan)['admission']
+        self.assertEqual(admit['hookUpdate']['state'],'unconfigured')
+        self.assertIsNone(admit['hookUpdate']['beforeSourceSha256'])
+        self.assertEqual(config.read_bytes(),before);self.assertFalse((self.base/'renewal.json').exists())
+        self.assertEqual(self.call(admit)['status'],'renewal-complete')
+        self.assertEqual(config.read_bytes(),before+b'[core]\n\thooksPath = '+str(self.etc/'git-hooks'/self.source1).encode()+b'\n')
+        self.original_bytes['.git/config']=config.read_bytes();self.assert_private_unchanged()
+
+    def test_renewal_rejects_effective_global_foreign_hooks_when_local_unconfigured(self):
+        config=self.target/'.git/config';old=str(self.etc/'git-hooks'/self.source0).encode()
+        before=config.read_bytes().replace(b'\thooksPath = '+old+b'\n',b'');config.write_bytes(before)
+        global_config=runtime.home('codex')/'.gitconfig';global_config.write_bytes(b'[core]\n\thooksPath = /foreign/hooks\n')
+        result=self.call(self.plan)
+        self.assertEqual(result['status'],'renewal-blocked');self.assertEqual(result['hookState'],'foreign-or-ambiguous')
+        self.assertEqual(config.read_bytes(),before);self.assertFalse((self.base/'renewal.json').exists())
+
+    def test_legacy_external_instruction_request_only_reports_plan_required(self):
+        request,_,_=self.prepare_initial_policy()
+        legacy={key:value for key,value in request.items() if key not in
+                {'mode','beforeSourceSha256','targetIdentity','hookUpdate'}};legacy['schema']=1
+        raw=runtime.encoded(legacy);path=Path(self.policy['operatorHome'])/'revealfleet'/'policy-request.json'
+        with patch.object(runtime,'candidate_read',return_value=raw),\
+             patch.object(self.helper,'provision',side_effect=AssertionError('legacy partial publication')):
+            result=runtime.instruction_policy_provision(path,hashlib.sha256(raw).hexdigest())
+        self.assertEqual(result['requiredSchema'],2);self.assertFalse((self.base/'renewal.json').exists())
+
+    def test_oversized_valid_shape_plan_denies_before_any_publication(self):
+        prior=copy.deepcopy(self.prior);names=prior['exportRequest']['untracked']
+        while True:
+            names.append('synthetic/'+str(len(names))+'/'+'x'*120)
+            raw=runtime.encoded({'request':prior,'checkout':self.checkout})
+            if len(raw)>runtime.OWNER_REVIEW_REQUEST_LIMIT-512:
+                names.pop();break
+        raw=runtime.encoded({'request':prior,'checkout':self.checkout})
+        identifier=hashlib.sha256(runtime.encoded(prior)).hexdigest()
+        (self.requests/(identifier+'.json')).write_bytes(raw)
+        binding=runtime.checkout_binding(prior,self.checkout,raw,self.record.read_bytes(),self.target)
+        snapshot=json.loads(self.old_policy.read_bytes());snapshot['binding']=binding
+        destination=self.helper.policy_path(binding,self.etc);destination.write_bytes(runtime.encoded(snapshot))
+        plan={**self.plan,'priorAdmissionSha256':identifier}
+        before={str(path.relative_to(self.etc)):path.read_bytes() for path in self.etc.rglob('*') if path.is_file()}
+        with self.assertRaisesRegex(runtime.Denied,'metadata bound'):self.call(plan)
+        self.assertEqual(before,{str(path.relative_to(self.etc)):path.read_bytes() for path in self.etc.rglob('*') if path.is_file()})
+        self.assert_private_unchanged()
+
+    def test_first_renewal_archives_shared_initial_delivery_completion(self):
+        request,call,_=self.prepare_initial_policy();initial=call(request)['admission'];call(initial)
+        original_journal=(self.base/'renewal.json').read_bytes()
+        before=copy.deepcopy(self.current);files={**self.files1,'shell/lib/agent-runtime.py':'5'*64}
+        source=runtime.source_digest(files);policy={**self.policy,'sourceSha256':source}
+        current={'policy':policy,'files':files,'executableSha256':before['executableSha256']}
+        transition={**self.transition,'before':before,'after':current,'sourceFiles':files,'engineSourceSha256':source}
+        chain=self.save_transition(transition);self.runtime_file.write_bytes(runtime.encoded(current))
+        plan={'schema':3,'mode':'renewal-plan','engineSourceSha256':source,'activeSourceSha256':source,
+              'priorAdmissionSha256':initial['outerRequestSha256'],'sourceTransitionReceipts':[chain]}
+        with patch.object(runtime,'review_runtime',return_value=(policy,self.install)),patch.object(runtime,'load',return_value=(policy,self.install)):
+            admit=self.call(plan)['admission'];self.assertEqual(self.call(admit)['status'],'renewal-complete')
+            self.assertEqual(self.call(admit)['status'],'renewal-complete')
+        path,raw=runtime.checkout_renewal_history(original_journal)
+        self.assertEqual(path.read_bytes(),raw)
+
+    def test_initial_delivery_cannot_replace_renewal_journal(self):
+        admit=self.call(self.plan)['admission'];result=self.call(admit)
+        before=(self.base/'renewal.json').read_bytes();source=(self.sources/'operational-policy.json').read_bytes()
+        request={'schema':2,'kind':'codex-instruction-policy-provision','mode':'plan',
+            'outerRequestSha256':result['admissionRequestSha256'],'ownerRelativeSource':'revdev',
+            'activeSourceSha256':self.source1,'reviewEngineSourceSha256':self.source1,
+            'ownerSnapshotSha256':'b'*64,'repository':'revealui-studio/revdev','targetUid':self.role_uid,
+            'sources':[{'name':'operational-policy.json','sha256':hashlib.sha256(source).hexdigest(),
+                        'contentBase64':base64.b64encode(source).decode()}],
+            'beforeSourceSha256':self.source1,'targetIdentity':None,'hookUpdate':None}
+        with self.assertRaisesRegex(runtime.Denied,'original completed'):
+            runtime.instruction_policy_delivery(request,hashlib.sha256(runtime.encoded(request)).hexdigest(),
+                                               self.policy,self.helper,lambda *a:None)
+        self.assertEqual((self.base/'renewal.json').read_bytes(),before)
+
+    def test_original_live_private_helper_fences_pending_replay_after_root_returns(self):
+        admit=self.call(self.plan)['admission'];original=self.helper.update_git_hooks
+        def stop_before_apply(target,projection,request_sha,operation,*args,**kw):
+            if operation=='apply':raise OSError('parent operation returned while original helper retained custody')
+            return original(target,projection,request_sha,operation,*args,**kw)
+        with patch.object(self.helper,'update_git_hooks',side_effect=stop_before_apply):
+            with self.assertRaises(runtime.Denied):self.call(admit)
+        code='import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_DIRECTORY); fcntl.flock(fd,fcntl.LOCK_EX); print("held",flush=True); sys.stdin.buffer.read(1); os.close(fd)'
+        holder=subprocess.Popen(['/usr/bin/python3','-I','-c',code,str(self.target/'.git')],
+                                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        try:
+            self.assertEqual(holder.stdout.readline(),b'held\n')
+            with self.assertRaises(runtime.Denied):self.call(admit)
+            self.assertEqual(json.loads((self.base/'renewal.json').read_bytes())['state'],'pending')
+            holder.stdin.write(b'x');holder.stdin.flush();self.assertEqual(holder.wait(timeout=10),0)
+            self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+        finally:
+            if holder.poll() is None:holder.kill();holder.wait(timeout=10)
+            for stream in (holder.stdin,holder.stdout,holder.stderr):stream.close()
+
+    def test_foreign_lock_and_request_stage_survive_refusal(self):
+        admit=self.call(self.plan)['admission'];identifier=hashlib.sha256(runtime.encoded(admit)).hexdigest()
+        for name in ['config.lock','revealfleet-instruction-hooks-'+identifier+'.stage']:
+            path=self.target/'.git'/name;path.write_bytes(b'foreign custody')
+            with self.subTest(name=name),self.assertRaises((runtime.Denied,self.helper.ContextDenied)):
+                self.call(admit)
+            self.assertEqual(path.read_bytes(),b'foreign custody');path.unlink()
+        self.assertEqual(self.call(admit)['status'],'renewal-complete');self.assert_private_unchanged()
+
+
+
+class CheckoutReplacementBoundary(unittest.TestCase):
+    def test_replacement_preserves_gid_mode_and_does_not_cleanup_consumed_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);policy=root/'runtime.json';path=root/'checkouts/codex/test/renewal.json'
+            path.parent.mkdir(parents=True);path.write_bytes(b'before');path.chmod(0o440)
+            original=runtime.os.replace
+            def replacement(source,destination):
+                original(source,destination)
+                Path(source).write_bytes(b'unrelated replacement staging occupant')
+            with patch.object(runtime,'POLICY',policy),patch.object(runtime,'immutable',side_effect=Path),\
+                 patch.object(runtime.os,'replace',side_effect=replacement),patch.object(runtime.os,'fchown') as chown:
+                runtime.replace_published(path,b'after',hashlib.sha256(b'before').hexdigest())
+            self.assertEqual(path.read_bytes(),b'after');self.assertEqual(stat.S_IMODE(path.stat().st_mode),0o440)
+            chown.assert_called_once_with(unittest.mock.ANY,os.getuid(),os.getgid())
+            self.assertEqual([p.read_bytes() for p in path.parent.iterdir() if p!=path],[b'unrelated replacement staging occupant'])
+
+    def test_directory_sync_fault_keeps_replaced_publication_and_exact_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);policy=root/'runtime.json';path=root/'checkouts/codex/test/renewal.json'
+            path.parent.mkdir(parents=True);path.write_bytes(b'before');path.chmod(0o600)
+            with patch.object(runtime,'POLICY',policy),patch.object(runtime,'immutable',side_effect=Path),\
+                 patch.object(runtime.os,'fchown'),patch.object(runtime,'sync_directory',side_effect=OSError('directory sync')):
+                with self.assertRaises(OSError):runtime.replace_published(path,b'after',hashlib.sha256(b'before').hexdigest())
+            self.assertEqual(path.read_bytes(),b'after');self.assertEqual(list(path.parent.iterdir()),[path])
+            with patch.object(runtime,'POLICY',policy),patch.object(runtime,'immutable',side_effect=Path):
+                runtime.replace_published(path,b'after',hashlib.sha256(b'before').hexdigest())
+
+
+class CheckoutReplacementAdversarial(unittest.TestCase):
+    def test_replacement_temp_substitution_preserves_primary_and_cleanup_uncertainty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);path=root/'checkouts/codex/test/renewal.json';path.parent.mkdir(parents=True)
+            path.write_bytes(b'before');path.chmod(0o600)
+            def substitute(source,destination):
+                Path(source).unlink();Path(source).write_bytes(b'foreign staging occupant')
+                raise OSError('primary replacement failure')
+            with patch.object(runtime,'POLICY',root/'runtime.json'),patch.object(runtime,'immutable',side_effect=Path),\
+                 patch.object(runtime.os,'fchown'),patch.object(runtime.os,'replace',side_effect=substitute):
+                with self.assertRaises(runtime.WorkResourceError) as caught:
+                    runtime.replace_published(path,b'after',hashlib.sha256(b'before').hexdigest())
+            self.assertTrue(any('primary replacement failure' in str(error) for error in caught.exception.errors))
+            self.assertEqual(path.read_bytes(),b'before')
+            self.assertEqual([p.read_bytes() for p in path.parent.iterdir() if p!=path],[b'foreign staging occupant'])
+
+    def test_checkout_group_reader_rejects_unscoped_root_paths_before_open(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with patch.object(runtime,'INSTALL',root/'install'),patch.object(runtime,'immutable',side_effect=Path),\
+                 patch.object(runtime.os,'open',side_effect=AssertionError('unscoped path opened')):
+                with self.assertRaises(runtime.Denied):runtime.work_execution_read(root/'arbitrary.json',gid=10042,mode=0o440)
+
+    def test_operator_argv_grammar_rejects_trailing_model_resume_and_prompt(self):
+        with patch.object(runtime.os,'getuid',return_value=0),patch.object(runtime.os,'geteuid',return_value=0),\
+             patch.object(runtime,'load',return_value=({'operatorUid':1000},Path('/accepted'))),\
+             patch.dict(os.environ,{},clear=True),\
+             patch.object(runtime,'entry_checkout',side_effect=AssertionError('trailing args reached admission')):
+            for trailing in [['--model','model'],['resume','uuid'],['prompt'],['--search']]:
+                with self.subTest(trailing=trailing),self.assertRaises(runtime.Denied):
+                    runtime.enter('codex','revdev',['--review-admission','a'*64,*trailing])
+
+
 if __name__ == '__main__':
     unittest.main()
