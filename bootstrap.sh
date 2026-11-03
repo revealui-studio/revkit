@@ -133,6 +133,15 @@ if applying:
         after_broker = value['after']['files']['shell/lib/agent-runtime.py']
         after_policy = hashlib.sha256(encoded(value['after'])).hexdigest()
         require(re.fullmatch('[a-f0-9]{64}', after_broker) is not None)
+# Capture sudo's caller metadata only after sudo, then clear all other state.
+privileged_transport = (
+    'import os,sys\n'
+    'u=os.environ.get("SUDO_UID", "")\n'
+    'if not (os.getuid()==os.geteuid()==0 and 1<=len(u)<=10 and u.isascii() and '
+    'u.isdecimal() and u[0]!="0" and int(u)<=4294967294): '
+    'raise SystemExit("reviewed transport requires authenticated sudo caller")\n'
+    'os.execve("/usr/bin/bash",["/usr/bin/bash","--noprofile","--norc","-p","-s","--",'
+    '*sys.argv[1:]],{"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","SUDO_UID":u})\n')
 q = shlex.quote
 def check(sha, path):
     return "/usr/bin/printf '%s  %s\\n' " + q(sha) + ' ' + q(path) + ' | /usr/bin/sha256sum --check --status'
@@ -151,7 +160,7 @@ command = (
     '  REVEALFLEET_REVIEWED_BOOTSTRAP_SHA256=$(/usr/bin/base64 --decode <<< "$REVEALFLEET_REVIEWED_BOOTSTRAP_BASE64" | /usr/bin/sha256sum | /usr/bin/cut -d \' \' -f 1) || exit 1\n' +
     '  test "$REVEALFLEET_REVIEWED_BOOTSTRAP_SHA256" = ' + q(bootstrap_sha) + ' || exit 1\n' +
     '  /usr/bin/base64 --decode <<< "$REVEALFLEET_REVIEWED_BOOTSTRAP_BASE64" |\n' +
-    '    /usr/bin/sudo -n /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/bash --noprofile --norc -p -s -- \\\n' +
+    '    /usr/bin/sudo -n /usr/bin/python3 -I -c ' + q(privileged_transport) + ' \\\n' +
     '      --agent-runtime-reviewed-stdin \\\n' +
     '      ' + q(source) + ' \\\n' +
     '      ' + q(manifest) + ' \\\n' +
@@ -1552,10 +1561,15 @@ def verified_custody(arguments):
 
 
 def execute_verified(broker, path, operation, native_components=None):
+    caller = os.environ.get('SUDO_UID')
+    if caller is not None:
+        require(os.getuid() == os.geteuid() == 0 and 1 <= len(caller) <= 10 and caller.isascii()
+                and caller.isdecimal() and caller[0] != '0' and int(caller) <= 4294967294)
     sys.dont_write_bytecode = True
     sys.argv = [str(path), *operation]
     os.environ.clear()
     os.environ.update({'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': '/root', 'LANG': 'C.UTF-8'})
+    if caller is not None: os.environ['SUDO_UID'] = caller
     os.chdir('/')
     namespace = {'__name__': '__main__', '__file__': str(path), '__package__': None}
     if native_components is not None:

@@ -61,8 +61,12 @@ bash bootstrap.sh --agent-runtime-reviewed-command \
   checkout-review-provision <absolute-request-path> <request-sha256>
 ```
 
-This renders a command for review; it does not execute it. Source intake and
-source installation have their own existing review and activation gates. The
+This renders a command for review; it does not execute it. Its fixed isolated
+Python wrapper captures validated caller metadata after sudo and clears the
+remaining environment. Verified broker execution retains that numeric caller
+field for the runtime's exact operator check. Root service operations without
+caller metadata keep it absent. No caller-supplied identity override is accepted.
+Source intake and source installation have their own review and activation gates. The
 receipt chain must end at the actual installed generation containing the renewal
 owner. No source digest or admission is supplied implicitly by this document.
 

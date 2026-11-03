@@ -1699,6 +1699,32 @@ class CheckoutRenewalBoundary(unittest.TestCase):
             if holder.poll() is None:holder.kill();holder.wait(timeout=10)
             for stream in (holder.stdin,holder.stdout,holder.stderr):stream.close()
 
+    def test_shared_transport_reaches_actual_renewal_auth_after_both_scrubs(self):
+        transport,execute=ReviewedTransportCallerMetadata.owners()
+        from types import ModuleType
+        module=ModuleType('synthetic_transport_owner')
+        module.run=lambda:self.call(self.plan)
+        broker=b'import synthetic_transport_owner\nresult=synthetic_transport_owner.run()\n'
+        original_argv=list(sys.argv)
+        with patch.dict(sys.modules,{'synthetic_transport_owner':module}),patch.object(os,'chdir'),\
+             patch.object(sys,'argv',original_argv):
+            # The historical clean environment loses the caller at the real
+            # renewal auth check and creates no transaction.
+            with patch.dict(os.environ,{'PATH':'/usr/bin:/bin','LANG':'C.UTF-8'},clear=True):
+                with self.assertRaisesRegex(runtime.Denied,'authenticated operator required'):
+                    execute(broker,'/synthetic/broker',['checkout-review-provision'])
+            self.assertFalse((self.base/'renewal.json').exists())
+            observed={}
+            def relay(path,args,environment):
+                self.assertEqual(path,'/usr/bin/bash')
+                with patch.dict(os.environ,environment,clear=True):
+                    observed.update(execute(broker,'/synthetic/broker',['checkout-review-provision']))
+            with patch.dict(os.environ,{'SUDO_UID':str(self.uid),'FORGED_OUTER_VALUE':'777'},clear=True),\
+                 patch.object(os,'execve',side_effect=relay),patch.object(sys,'argv',['-c','--agent-runtime-reviewed-stdin']):
+                exec(compile(transport,'<maintained after-sudo transport>','exec'),{})
+        self.assertEqual(observed['result']['status'],'renewal-planned')
+        self.assertFalse((self.base/'renewal.json').exists());self.assert_private_unchanged()
+
     def test_foreign_lock_and_request_stage_survive_refusal(self):
         admit=self.call(self.plan)['admission'];identifier=hashlib.sha256(runtime.encoded(admit)).hexdigest()
         for name in ['config.lock','revealfleet-instruction-hooks-'+identifier+'.stage']:
@@ -1769,6 +1795,96 @@ class CheckoutReplacementAdversarial(unittest.TestCase):
             for trailing in [['--model','model'],['resume','uuid'],['prompt'],['--search']]:
                 with self.subTest(trailing=trailing),self.assertRaises(runtime.Denied):
                     runtime.enter('codex','revdev',['--review-admission','a'*64,*trailing])
+
+
+class ReviewedTransportCallerMetadata(unittest.TestCase):
+    """Model sudo's trusted metadata replacement; never invoke sudo/root."""
+    @staticmethod
+    def owners():
+        import ast
+        source=(ROOT/'bootstrap.sh').read_text()
+        renderer=source.split("<<'PY_REVEALFLEET_COMMAND'\n",1)[1].split('\nPY_REVEALFLEET_COMMAND',1)[0]
+        tree=ast.parse(renderer)
+        transport=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
+            and any(isinstance(target,ast.Name) and target.id=='privileged_transport' for target in node.targets))
+        start=source.index('def execute_verified(');end=source.index("\n\nif __name__ == '__main__':",start)
+        namespace={'os':os,'sys':sys,'require':runtime.require}
+        exec(compile(ast.parse(source[start:end]),'<maintained bootstrap execute_verified>','exec'),namespace)
+        return transport,namespace['execute_verified']
+
+    def test_legacy_env_scrub_reproduces_missing_authenticated_operator_metadata(self):
+        probe='import os,sys; sys.exit(0 if os.environ.get("SUDO_UID")=="1000" else 7)'
+        result=subprocess.run(['/usr/bin/env','-i','PATH=/usr/bin:/bin','LANG=C.UTF-8',
+                               '/usr/bin/python3','-I','-c',probe],
+                              env={**os.environ,'SUDO_UID':'1000'},capture_output=True)
+        self.assertEqual(result.returncode,7)
+
+    def test_after_sudo_wrapper_preserves_only_real_caller_and_exact_argv_stdin(self):
+        transport,_=self.owners();body=b'#!/bin/bash\n# synthetic reviewed bootstrap bytes\n'
+        stream=SimpleNamespace(buffer=io.BytesIO(body))
+        args=['--agent-runtime-reviewed-stdin','/source','/manifest','a'*64,'b'*64,
+              'checkout-review-provision','/request','c'*64]
+        observed={}
+        def relay(path,argv,environment):
+            observed.update(path=path,argv=argv,environment=environment,stdin=sys.stdin.buffer.getvalue(),offset=sys.stdin.buffer.tell())
+        # The foreign outer value is replaced by sudo's genuine caller field
+        # before the fixed privileged wrapper starts. This is a synthetic model.
+        outer={'SUDO_UID':'777','PRIVATE_SENTINEL':'not-forwarded','BASH_ENV':'foreign','PYTHONPATH':'foreign'}
+        trusted_sudo={**outer,'SUDO_UID':'1000'}
+        with patch.dict(os.environ,trusted_sudo,clear=True),patch.object(os,'getuid',return_value=0),\
+             patch.object(os,'geteuid',return_value=0),patch.object(os,'execve',side_effect=relay),\
+             patch.object(sys,'argv',['-c',*args]),patch.object(sys,'stdin',stream):
+            exec(compile(transport,'<maintained after-sudo transport>','exec'),{})
+        self.assertEqual(observed,{'path':'/usr/bin/bash',
+            'argv':['/usr/bin/bash','--noprofile','--norc','-p','-s','--',*args],
+            'environment':{'PATH':'/usr/bin:/bin','LANG':'C.UTF-8','SUDO_UID':'1000'},'stdin':body,'offset':0})
+
+    def test_both_transport_boundaries_reject_malformed_or_nonroot_caller(self):
+        transport,execute=self.owners()
+        invalid=[None,'','0','00','01000','+1000','-1','1000 ','1000\n','1_000','١٠٠٠','１０００','4294967295','12345678901']
+        for uid in invalid:
+            environment={} if uid is None else {'SUDO_UID':uid}
+            with self.subTest(uid=uid),patch.dict(os.environ,environment,clear=True),\
+                 patch.object(os,'getuid',return_value=0),patch.object(os,'geteuid',return_value=0),\
+                 patch.object(os,'execve',side_effect=AssertionError('untrusted metadata reached Bash')):
+                with self.assertRaises(SystemExit):exec(compile(transport,'<maintained transport>','exec'),{})
+                if uid is not None:
+                    with patch.object(os,'chdir',side_effect=AssertionError('invalid metadata reached broker')):
+                        with self.assertRaises(runtime.Denied):execute(b'raise AssertionError("broker executed")','/broker',[])
+        for real,effective in [(1000,1000),(1000,0),(0,1000)]:
+            with self.subTest(ids=(real,effective)),patch.dict(os.environ,{'SUDO_UID':'1000'},clear=True),\
+                 patch.object(os,'getuid',return_value=real),patch.object(os,'geteuid',return_value=effective),\
+                 patch.object(os,'execve',side_effect=AssertionError('nonroot reached Bash')):
+                with self.assertRaises(SystemExit):exec(compile(transport,'<maintained transport>','exec'),{})
+                with self.assertRaises(runtime.Denied):execute(b'raise AssertionError("broker executed")','/broker',[])
+
+    def test_intake_scrub_preserves_valid_optional_caller_and_service_absence(self):
+        _,execute=self.owners()
+        for uid in [None,'1','1000','4294967294']:
+            environment={'PRIVATE_SENTINEL':'not-forwarded'}
+            if uid is not None:environment['SUDO_UID']=uid
+            with self.subTest(uid=uid),patch.dict(os.environ,environment,clear=True),\
+                 patch.object(os,'getuid',return_value=0),patch.object(os,'geteuid',return_value=0),\
+                 patch.object(os,'chdir') as chdir,patch.object(sys,'argv',['synthetic']):
+                result=execute(b'import os\ncaptured=dict(os.environ)\n','/broker',['operation'])
+                expected={'PATH':'/usr/local/bin:/usr/bin:/bin','HOME':'/root','LANG':'C.UTF-8'}
+                if uid is not None:expected['SUDO_UID']=uid
+                self.assertEqual(result['captured'],expected);chdir.assert_called_once_with('/')
+
+    def test_renderer_places_constant_capture_after_sudo_without_outer_uid_expansion(self):
+        import shlex
+        transport,_=self.owners()
+        result=subprocess.run(['bash',str(ROOT/'bootstrap.sh'),'--agent-runtime-reviewed-command',
+            '/synthetic/source','/synthetic/manifest','a'*64,'b'*64,'c'*64,'d'*64,'e'*64,
+            '/synthetic/result','checkout-review-provision','/synthetic/request','f'*64],capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
+        tokens=shlex.split(result.stdout);start=tokens.index('/usr/bin/sudo')
+        self.assertEqual(tokens[start:start+5],['/usr/bin/sudo','-n','/usr/bin/python3','-I','-c'])
+        self.assertEqual(tokens[start+5],transport)
+        self.assertNotIn('${SUDO_UID',result.stdout);self.assertNotIn('SUDO_UID=',result.stdout)
+        syntax=subprocess.run(['bash','-n'],input=result.stdout,capture_output=True,text=True)
+        self.assertEqual(syntax.returncode,0,syntax.stderr)
+        self.assertLessEqual((ROOT/'bootstrap.sh').stat().st_size,131072)
 
 
 if __name__ == '__main__':
