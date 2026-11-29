@@ -336,16 +336,6 @@ jobs:
       - name: Run Grok machine policy installer tests
         run: bash tests/test-grok-policy-install.sh
 
-  test-grok-guard-runner:
-    name: tests/test-grok-guard-runner.sh
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-      - name: Run Grok hook guard-runner tests
-        run: bash tests/test-grok-guard-runner.sh
-
   test-fleet-root:
     name: tests/test-fleet-root.sh
     runs-on: ubuntu-latest

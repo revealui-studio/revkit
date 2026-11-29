@@ -318,8 +318,9 @@ fi
 # checks it. The owner installs it with sudo from the reviewed revcon ref, so
 # a policy change never rides along with an unrelated bootstrap run.
 # Bootstrap stops (exit 1) when the check reports the enforced hooks inactive:
-# a Grok binary older than 1.0.92 (it does not run /etc/grok hooks) or a hook
-# runtime file that is missing or not root-owned and locked down.
+# a Grok binary older than 1.0.92 (it does not run /etc/grok hooks) or not
+# in a root-owned chain, or a hook runtime entry (revkit-guard, the helpers,
+# node, the parent chain) that is missing or differs from the manifest.
 echo "[1e] Checking machine-wide Grok policy (/etc/grok/requirements.toml)..."
 _gp_installer="$SCRIPT_DIR/scripts/install-grok-policy.sh"
 _gp_revcon=""
