@@ -12,7 +12,7 @@ optimization, editor configs.
 
 ## Start here
 
-- [`ONBOARDING.md`](./ONBOARDING.md). Fresh operator machine to working environment. Read the privilege warning before `bootstrap.sh`.
+- [`ONBOARDING.md`](./ONBOARDING.md). Fresh operator machine to working environment. Read the privilege warning before `bootstrap.sh --config <abs-config>`.
 
 ## This repo's masters
 

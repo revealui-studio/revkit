@@ -3,7 +3,7 @@
 `$HOME/.grok` is Grok's attach point (auth, sessions, UI, hooks). It is **not**
 an authoring surface and **not** the policy SSOT.
 
-RevKit (`rfg` / `bootstrap.sh`) may copy this stub here. Do not edit it in
+RevKit (`rfg` / `bootstrap.sh --config <abs-config>`) may copy this stub here. Do not edit it in
 place. Do not put constitution, identity, or private planning paths under
 `$HOME/.grok/rules/`.
 

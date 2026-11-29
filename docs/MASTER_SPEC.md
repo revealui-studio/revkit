@@ -111,7 +111,7 @@ full surface). `managed` maps silently to `fleet`.
 `revkit-mode` (no args) prints the workflow mode **and** the stream overlay
 (`mode: fleet` / `stream: off`). `revkit-mode fleet|vibe|bare` sets the
 workflow mode for this shell (when the wrapper function is loaded) and writes
-`~/.config/revkit/mode`. Re-run `bootstrap.sh` so existing machines get the
+`~/.config/revkit/mode`. Re-run `bootstrap.sh --config <abs-config>` so existing machines get the
 new hook.
 
 ### Stream overlay (orthogonal to workflow mode)
@@ -137,7 +137,7 @@ Zed). Treat those as vault-private surfaces; do not put them in the stream.
 Sample Windows Terminal profile fragments (merge into your settings; RevKit
 does not overwrite user WT JSON): [`windows-terminal-profiles.sample.json`](./windows-terminal-profiles.sample.json).
 
-Wiring (done by `bootstrap.sh` step 4):
+Wiring (done by `bootstrap.sh --config <abs-config>` step 4):
 
 - Git: `git config --global include.path <repo>/shell/config/gitconfig`; the tracked `gitconfig` in turn `[include]`s `~/.config/revkit/identity.gitconfig`.
 - SSH: `~/.ssh/config` gains `Include <repo>/shell/config/ssh-config`; the tracked `ssh-config` Includes `~/.config/revkit/ssh.local`.
@@ -162,19 +162,21 @@ Tested by `tests/test-platform-detect.sh` against `tests/platform-fixtures/`
 
 ---
 
-## Bootstrap (`bootstrap.sh`)
+## Bootstrap (`bootstrap.sh --config <abs-config>`)
 
 Universal cross-platform entry point for **operator machines only**.
 Detect-then-dispatch: platform-agnostic steps run unconditionally; WSL-only
 steps are gated by `revkit_is_wsl`; macOS-specific paths are chosen by
 `revkit_is_macos` (e.g. helpers install to `~/.local/bin` without sudo on
-macOS, `/usr/local/bin` elsewhere). `--dry-run` previews every step without
-writing.
+macOS, `/usr/local/bin` elsewhere). `--dry-run --config <abs-config>` previews every step
+without writing. `<abs-config>` is the absolute native manager config path.
 
 A default run is privileged. It writes WSL sudoers, installs helpers to
-`/usr/local/bin` on Linux/WSL, sets `git config --global core.hooksPath`, and
-wires fleet rules into `.revealui` when `revcon` is present. The Claude
-adapter is off unless `--claude-adapter` or `REVKIT_CLAUDE_ADAPTER=1`.
+`/usr/local/bin` on Linux/WSL and sets `git config --global core.hooksPath`.
+It does not write the native home: steps 7 to 9 run only through
+`bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256>`
+of a plan saved from `bootstrap.sh --control-layer plan --config <abs-config>`, which
+writes nothing. The Claude adapter is off unless `REVKIT_CLAUDE_ADAPTER=1`.
 
 | Step | What | Platform |
 |---|---|---|
@@ -186,13 +188,14 @@ adapter is off unless `--claude-adapter` or `REVKIT_CLAUDE_ADAPTER=1`.
 | 4 | Git + SSH includes (neutral configs + per-user `~/.config/revkit/`) | all |
 | 5 | WSL boot optimization (`shell/setup-wsl-boot.sh`) | WSL |
 | 6 | Sandbox directory init (if `/mnt/sandbox` mounted) | WSL |
-| 7 | Write the native control home `~/.revealui`. Claude adapter off by default (`--claude-adapter` or `REVKIT_CLAUDE_ADAPTER=1` projects `~/.claude` from that home; no vendor config repo, no `claude` CLI) | all |
-| 8 | Deploy the M-4 scanner to `~/.revealui/hooks` and attach it per enabled adapter | all |
-| 9 | Wire fleet rules via `revcon/link.sh`: `--editor revealui` first, then vendor projections | all |
+| 7 | Reviewed apply only: write the native control home `~/.revealui`. Claude adapter off by default (`REVKIT_CLAUDE_ADAPTER=1` projects `~/.claude` from that home; no vendor config repo, no `claude` CLI) | all |
+| 8 | Reviewed apply only: deploy the M-4 scanner to `~/.revealui/hooks` and attach it per enabled adapter | all |
+| 9 | Reviewed apply only: wire fleet rules via `revcon/link.sh`: `--editor revealui` first, then vendor projections | all |
 | 10 | Fleet-wide M-11 pre-push hook. `core.hooksPath` at `~/.config/revkit/git-hooks` (Linux/WSL, LF-normalized copy) or `<repo>/git-hooks` (Windows, in-repo) | all |
 
-`bootstrap-wsl.sh` is a thin deprecation shim that execs `bootstrap.sh`. It
-exists only to keep the legacy `bash ~/.revealui/bootstrap-wsl.sh` invocation
+`bootstrap-wsl.sh` is a thin deprecation shim that execs `bootstrap.sh` with the
+same arguments, so it also needs `--config <abs-config>`. It exists only to keep the
+legacy `bash ~/.revealui/bootstrap-wsl.sh --config <abs-config>` invocation
 path (deployed clones, handoff instructions) working. `bootstrap.ps1` is the
 Windows-host prep entrypoint.
 

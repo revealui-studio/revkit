@@ -3,7 +3,7 @@
 Operator machine kit for RevealUI Studio workstations (macOS + Linux + WSL2, WSL-first).
 This is **not** a customer runtime, product SDK, or end-user installer.
 
-`bootstrap.sh` provisions the machine that runs the fleet: helper scripts, sudoers, global git hooks, and Claude/Grok launchers. Do not treat a clone of this repo as something to ship to a customer host.
+`bootstrap.sh --config <abs-config>` provisions the machine that runs the fleet: helper scripts, sudoers, global git hooks, and Claude/Grok launchers. Do not treat a clone of this repo as something to ship to a customer host.
 
 ## Version
 
@@ -15,24 +15,24 @@ stable external contract. Not aligned to any other repo's number.
 
 ## Privilege warning
 
-A default `bootstrap.sh` run is a privileged install. Preview first (`--dry-run`). It will:
+A `bootstrap.sh --config <abs-config>` run is a privileged install. `<abs-config>` is the absolute path of the native manager config JSON (CI uses `{}`). Preview first (`bootstrap.sh --dry-run --config <abs-config>`). It will:
 
 - install helpers to `/usr/local/bin` on Linux/WSL (uses `sudo`; `~/.local/bin` on macOS)
 - write WSL sudoers for passwordless sandbox-drive mounting (`/etc/sudoers.d/wsl-revealui`)
 - set `git config --global core.hooksPath` to the fleet pre-push hook
-- wire fleet rules into `.revealui` first when `revcon` is present, then project vendor dirs
+- NOT write the native home `~/.revealui`, vendor hooks or adapter config. It only validates the home plan. The home, the M-4 hooks and the fleet rule wiring are written only by the reviewed apply below.
 
 Do not run this on a customer machine or any host you do not want those changes on.
 
 ## Quick Start
 
-`bootstrap.sh` is the universal entry point. It detects the OS (macOS, Linux, or WSL2) and runs the platform-appropriate steps.
+`bootstrap.sh --config <abs-config>` is the universal entry point. It detects the OS (macOS, Linux, or WSL2) and runs the platform-appropriate steps.
 
 ### macOS / native Linux
 
 ```bash
 git clone https://github.com/RevealUIStudio/revkit.git
-bash revkit/bootstrap.sh            # add --dry-run to preview
+bash revkit/bootstrap.sh --config <abs-config>   # add --dry-run to preview
 ```
 
 ### WSL2 (Windows host)
@@ -48,16 +48,28 @@ git clone https://github.com/RevealUIStudio/revkit.git .revealui
 Then bootstrap from WSL:
 
 ```bash
-bash /mnt/c/Users/$USER/.revealui/bootstrap.sh
+bash /mnt/c/Users/$USER/.revealui/bootstrap.sh --config <abs-config>
 ```
 
-> `bootstrap-wsl.sh` still works as a backward-compatible alias. It is now a thin shim that execs `bootstrap.sh` (which auto-detects WSL).
+> `bootstrap-wsl.sh` still works as a backward-compatible alias. It is now a thin shim that execs `bootstrap.sh --config <abs-config>` with the same arguments (which auto-detects WSL).
 
-In more detail, the bootstrap also adds a `~/.bashrc`/`~/.zshrc` hook that resolves the shell mode (`fleet` / `vibe` / `bare`; `managed` is a silent alias for `fleet`) and sources the matching fragments from `shell/modes/*.list`, links git and SSH configs via `include.path` (per-user identity stays machine-local in `~/.config/revkit/`), applies WSL boot optimization (WSL), initializes Sandbox drive directories (if `/mnt/sandbox` is mounted), and deploys the M-4 sudoers/filesystem security scanner to `~/.revealui/hooks/`. A default run does not write `~/.claude` and does not run the `claude` CLI. `--claude-adapter` (or `REVKIT_CLAUDE_ADAPTER=1`) projects `~/.claude` from `~/.revealui`.
+### Native home (reviewed apply)
 
-Launchers: **`rfc <repo>`** starts Claude in a fleet repo (WSL-native; same `bootstrap` / `claim` / `open` isolation as `rfg`); **`rfg <repo>`** starts Grok with RevealUI MCP token loaded from revvault (see [`docs/rfg-launcher.md`](docs/rfg-launcher.md) and [`docs/rfc-launcher.md`](docs/rfc-launcher.md)). The old `revealui` tmux workspace launcher is **retired** (GAP-351 / ADR 2026-06-23); `bootstrap.sh` overwrites `~/.local/bin/revealui` with a shim that prints `rfg` / `rfc`.
+The install and `--control-layer plan` never write `~/.revealui`. Save a plan, review it, then apply that exact plan:
 
-> **Upgrading from an older install:** the runtime tree moved from `wsl/` to `shell/` (and `bashrc.d/` to `shellrc.d/`). Just re-run `bootstrap.sh`. The rc hook is self-healing and migrates in place. No manual edit needed.
+```bash
+bash bootstrap.sh --control-layer plan --config <abs-config> > <abs-plan>
+sha256sum <abs-plan>   # review the plan and record this digest
+bash bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256>
+```
+
+Apply refuses a plan whose digest differs from `--reviewed-sha`, or one made for another source, config, home or adapter choice.
+
+In more detail, the bootstrap also adds a `~/.bashrc`/`~/.zshrc` hook that resolves the shell mode (`fleet` / `vibe` / `bare`; `managed` is a silent alias for `fleet`) and sources the matching fragments from `shell/modes/*.list`, links git and SSH configs via `include.path` (per-user identity stays machine-local in `~/.config/revkit/`), applies WSL boot optimization (WSL), initializes Sandbox drive directories (if `/mnt/sandbox` is mounted), and the reviewed home apply deploys the M-4 sudoers/filesystem security scanner to `~/.revealui/hooks/`. Neither run writes `~/.claude` or runs the `claude` CLI unless `REVKIT_CLAUDE_ADAPTER=1` is set at plan and apply time, which projects `~/.claude` from `~/.revealui`.
+
+Launchers: **`rfc <repo>`** starts Claude in a fleet repo (WSL-native; same `bootstrap` / `claim` / `open` isolation as `rfg`); **`rfg <repo>`** starts Grok with RevealUI MCP token loaded from revvault (see [`docs/rfg-launcher.md`](docs/rfg-launcher.md) and [`docs/rfc-launcher.md`](docs/rfc-launcher.md)). The old `revealui` tmux workspace launcher is **retired** (GAP-351 / ADR 2026-06-23); `bootstrap.sh --config <abs-config>` overwrites `~/.local/bin/revealui` with a shim that prints `rfg` / `rfc`.
+
+> **Upgrading from an older install:** the runtime tree moved from `wsl/` to `shell/` (and `bashrc.d/` to `shellrc.d/`). Just re-run `bootstrap.sh --config <abs-config>`. The rc hook is self-healing and migrates in place. No manual edit needed.
 
 Open a new shell. You should see a `● RevKit: fleet` banner (default). `revkit-mode vibe` switches to the product-first subset; `revkit-mode bare` is the no-fragment escape hatch. `REVEALUI_MODE=managed` still works (silent alias for fleet). Streaming safety is an overlay (`revkit-mode stream-safe` / `RV_STREAM=1`), not a fourth mode. On WSL, run `wsl --shutdown` from Windows to apply the boot optimization.
 
@@ -107,7 +119,7 @@ prompt-free session possible (commands stay native instead of being wrapped in
 `wsl.exe`, so they allowlist by real prefix and the deny-list hooks fire). On
 macOS and native Linux `rfc` runs the session locally in the target repo.
 
-Deployed automatically by `bootstrap.sh` (`/usr/local/bin/rfc.sh` +
+Deployed automatically by `bootstrap.sh --config <abs-config>` (`/usr/local/bin/rfc.sh` +
 `shell/shellrc.d/50-rfc.sh`). Per-surface wiring (WSL terminal, Zed terminal, Zed
 `claude-acp` extension) and the Claude Desktop limitation are documented in
 [`docs/rfc-launcher.md`](docs/rfc-launcher.md).
@@ -126,8 +138,8 @@ rfx --dry-run revealui
 rfx revealui -- --search "triage the failing test"
 ```
 
-`bootstrap.sh` installs `rfx.sh` next to `rfg.sh` and symlinks the unsuffixed
-PATH name `rfx` to that script. It does not write a Codex vendor home. The
+`bootstrap.sh --config <abs-config>` installs `rfx.sh` next to `rfg.sh`. It does not link an
+unsuffixed `rfx`; the shell function `rfx()` resolves `rfx.sh`. It does not write a Codex vendor home. The
 audit-storm sweeper skips processes whose ancestor chain includes codex, rfx,
 grok, rfg, rfc, claude, or cursor-agent. Details are in
 [`docs/rfx-launcher.md`](docs/rfx-launcher.md).

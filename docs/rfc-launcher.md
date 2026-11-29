@@ -94,12 +94,12 @@ and both the integrated terminal and the `claude-acp` agent run native in WSL.
 ## Install
 
 `rfc.sh` is deployed to `/usr/local/bin/rfc.sh` and `50-rfc.sh` is sourced
-automatically - both by `bootstrap.sh` (no extra step):
+automatically - both by `bootstrap.sh --config <abs-config>` (no extra step):
 
 ```bash
-bash /mnt/c/Users/$USER/.revealui/bootstrap.sh
+bash /mnt/c/Users/$USER/.revealui/bootstrap.sh --config <abs-config>
 # then, for the short `rfc` command + completion in the current shell:
 source ~/.bashrc
 ```
 
-`bootstrap-wsl.sh` still works (it execs `bootstrap.sh`). Prefer `bootstrap.sh` in new instructions.
+`bootstrap-wsl.sh` still works (it execs `bootstrap.sh` with the same arguments, so pass `--config <abs-config>`). Prefer `bootstrap.sh --config <abs-config>` in new instructions.

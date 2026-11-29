@@ -37,6 +37,7 @@ config does not enable them.
 
 ## Claude adapter
 
-A default `bootstrap.sh` run does not write `~/.claude` and does not run the
-`claude` CLI. Pass `--claude-adapter`, or set `REVKIT_CLAUDE_ADAPTER=1`, to
+Neither `bootstrap.sh --config <abs-config>` nor the reviewed home apply writes
+`~/.claude` or runs the `claude` CLI by default. Set
+`REVKIT_CLAUDE_ADAPTER=1` at plan and apply time to
 project `~/.claude` from `~/.revealui`. That projection is not the policy home.

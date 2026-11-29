@@ -58,11 +58,11 @@ git config --unset revealui.hooks.no-protection
 
 ## Deployment
 
-Both platforms are wired by `bootstrap.sh` (which auto-detects WSL via
-`lib/platform.sh`; `bootstrap-wsl.sh` is now a thin deprecation shim that execs
-`bootstrap.sh`). The deployment differs by platform:
+Both platforms are wired by `bootstrap.sh --config <abs-config>` (which auto-detects WSL
+via `lib/platform.sh`; `bootstrap-wsl.sh` is now a thin deprecation shim that
+execs `bootstrap.sh` with the same arguments). The deployment differs by platform:
 
-**Linux / WSL** - `bootstrap.sh` copies an LF-normalized `pre-push` into
+**Linux / WSL** - `bootstrap.sh --config <abs-config>` copies an LF-normalized `pre-push` into
 `~/.config/revkit/git-hooks/` and points `core.hooksPath` there:
 
 ```bash
@@ -72,7 +72,7 @@ git config --global core.hooksPath "$HOME/.config/revkit/git-hooks"
 A normalized copy (not the in-repo file) is used because a `core.hooksPath`
 aimed at the checkout would run a CRLF-corrupted hook if the working tree ever
 carried CRLF endings. **Consequence:** on Linux/WSL, editing `pre-push` in the
-revkit checkout does NOT take effect until the next `bootstrap.sh` run - a
+revkit checkout does NOT take effect until the next `bootstrap.sh --config <abs-config>` run - a
 `git pull` alone is not enough. Re-running bootstrap is idempotent and safe.
 
 **Windows** - `bootstrap.ps1` points `core.hooksPath` directly at THIS in-repo

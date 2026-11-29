@@ -42,7 +42,7 @@ rfg                   # already *inside* the fleet (root or a repo)
 # Skip Grok vendor-hook attach: RFG_GROK_ATTACH_SKIP=1
 
 # The PATH name `revealui` was a tmux workspace launcher. It is retired
-# (GAP-351). `bootstrap.sh` overwrites ~/.local/bin/revealui with a shim.
+# (GAP-351). `bootstrap.sh --config <abs-config>` overwrites ~/.local/bin/revealui with a shim.
 rfg smoke             # auth + MCP health (no secret print)
 rfg mint              # OTP → revvault
 rfg env               # non-secret URL + vault path only (never the token)

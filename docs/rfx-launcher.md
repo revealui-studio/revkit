@@ -69,9 +69,9 @@ manual preflight uses `RFG_STORM_MIN_AGE_SEC` (default 120).
 
 ## Install
 
-`bootstrap.sh` installs `shell/bin/*.sh`, so `rfx.sh` lands next to `rfg.sh`
-(`/usr/local/bin` on Linux/WSL, `~/.local/bin` on macOS). It also symlinks
-the unsuffixed PATH name `rfx` to `rfx.sh` in that same directory. Bootstrap
+`bootstrap.sh --config <abs-config>` installs `shell/bin/*.sh`, so `rfx.sh` lands next to
+`rfg.sh` (`/usr/local/bin` on Linux/WSL, `~/.local/bin` on macOS). It does
+not link an unsuffixed `rfx`; the shell function `rfx()` resolves `rfx.sh`. Bootstrap
 does not write a Codex vendor home.
 
 Fleet shells define `rfx` from `shell/shellrc.d/56-rfx.sh` (same pattern as
