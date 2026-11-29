@@ -10,7 +10,9 @@
 #   bash bootstrap.sh --config <absolute-native-config>           # install
 #   bash bootstrap.sh --dry-run --config <absolute-native-config> # preview
 #   bash bootstrap.sh --control-layer plan --config <absolute-native-config>
-# Home apply requires the exact plan and separately reviewed native digest.
+#   bash bootstrap.sh --control-layer apply --config <abs> --plan <abs-plan> --reviewed-sha <sha256>
+# Install and plan never write the native home. Only apply of the exact,
+# separately reviewed plan writes ~/.revealui, vendor hooks and adapter config.
 
 set -euo pipefail
 
@@ -2067,7 +2069,10 @@ else
 fi
 
 # Native home publication is owned by the reviewed manager operation above.
-echo "[7-9] Native home plan validated; publication requires a separately reviewed manager apply."
+echo "[7-9] Native home NOT written: this install only validated the plan (no ~/.revealui, hooks or adapter config)."
+echo "  To write it, save a plan, review it, then apply that exact plan:"
+echo "    bash bootstrap.sh --control-layer plan --config <abs-config> > <abs-plan>"
+echo "    bash bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256-of-plan>"
 echo "  Project policy remains owned by each project's .revealui/manager.json."
 
 # ---------------------------------------------------------------------------

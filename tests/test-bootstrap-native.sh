@@ -3,9 +3,12 @@
 # The bootstrap CLI is the native manager configuration contract: the old
 # arguments (--claude-adapter, REVKIT_BOOTSTRAP_ONLY=control, bare runs) are
 # refused before any home, sudo or vendor effect. The native control layer
-# (shell/lib/native-home.sh) is exercised directly: a default layer run must
-# not write ~/.claude and must not run the claude CLI; the opt-in adapter
+# (shell/lib/native-home.sh) is exercised directly. Plan and the normal
+# dry-run write nothing; only apply of the exact reviewed plan writes. Any
+# unknown mode or malformed argument fails closed. A default apply must not
+# write ~/.claude and must not run the claude CLI; the opt-in adapter
 # projects ~/.claude from ~/.revealui. Unmarked user files are kept.
+# Every run uses a scratch HOME under /tmp, never the operator home.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -115,11 +118,10 @@ run_boot() {
 }
 
 # The native control layer as bootstrap loads it, without the installer.
-# --claude-adapter selects the opt-in projection (REVKIT_CLAUDE_ADAPTER=1).
-run_layer() {
-  local home="$1" adapter="${REVKIT_CLAUDE_ADAPTER:-0}"
+# run_lib passes its arguments straight to revkit_bootstrap_control_layer.
+run_lib() {
+  local home="$1"
   shift
-  [ "${1:-}" != "--claude-adapter" ] || adapter=1
   local log rc
   local -a root_env=()
   if [ "${REVEALFLEET_ROOT+x}" = x ]; then
@@ -136,21 +138,55 @@ run_layer() {
     LINK_LOG="${LINK_LOG:-}" \
     ${root_env[@]+"${root_env[@]}"} \
     GROK_HOME="$home/.grok" \
-    REVKIT_CLAUDE_ADAPTER="$adapter" \
+    REVKIT_CLAUDE_ADAPTER="${REVKIT_CLAUDE_ADAPTER:-0}" \
     REVKIT_LINK_EDITORS="${REVKIT_LINK_EDITORS:-}" \
+    LAYER_DRY_RUN="${LAYER_DRY_RUN:-0}" \
     bash --noprofile --norc -c '
       set -euo pipefail
       SCRIPT_DIR="$1"
-      DRY_RUN=0
+      shift
+      DRY_RUN="$LAYER_DRY_RUN"
       . "$SCRIPT_DIR/lib/platform.sh"
       . "$SCRIPT_DIR/shell/lib/fleet-root.sh"
       . "$SCRIPT_DIR/shell/lib/native-home.sh"
-      revkit_bootstrap_control_layer
-    ' bash "$FIXTURE_SOURCE") >"$log" 2>&1
+      revkit_bootstrap_control_layer "$@"
+    ' bash "$FIXTURE_SOURCE" "$@") >"$log" 2>&1
   rc=$?
   set -e
   printf '%s\n' "$rc"
   cat "$log"
+}
+
+# The reviewed apply path: save a plan, take its sha256, apply that plan.
+# --claude-adapter selects the opt-in projection (REVKIT_CLAUDE_ADAPTER=1).
+run_layer() {
+  local home="$1" adapter="${REVKIT_CLAUDE_ADAPTER:-0}"
+  shift
+  [ "${1:-}" != "--claude-adapter" ] || adapter=1
+  local plan out rc sha
+  plan="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
+  out="$(REVKIT_CLAUDE_ADAPTER="$adapter" run_lib "$home" plan "${CFG:?}")"
+  rc="${out%%$'\n'*}"
+  if [ "$rc" != 0 ]; then
+    printf '%s\n' "$out"
+    return 0
+  fi
+  printf '%s\n' "${out#*$'\n'}" > "$plan"
+  sha="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
+  REVKIT_CLAUDE_ADAPTER="$adapter" run_lib "$home" apply "$CFG" "$plan" "$sha"
+}
+
+# Full state of a scratch home plus its hook paths: every entry with type,
+# mode, size and content digest. Any write, delete or chmod changes it.
+snapshot() {
+  local home="$1" f
+  (cd "$home" && find . -printf '%p %y %m %s\n' | LC_ALL=C sort)
+  while IFS= read -r -d '' f; do
+    printf '%s %s\n' "$(sha256sum < "$f" | cut -d ' ' -f 1)" "${f#"$home"}"
+  done < <(find "$home" -type f -print0 | LC_ALL=C sort -z)
+  for f in .revealui .revealui/hooks .grok .grok/hooks .grok/config.toml .claude .claude/hooks; do
+    if [ -e "$home/$f" ]; then printf 'present %s\n' "$f"; else printf 'absent %s\n' "$f"; fi
+  done
 }
 
 # Every refused CLI run must leave the home, sudo and the vendor CLI untouched.
@@ -195,6 +231,113 @@ REVEALFLEET_ROOT="" cli_case "empty REVEALFLEET_ROOT is invalid configuration (7
   --dry-run --config "$CFG"
 REVEALFLEET_ROOT="relative/fleet" cli_case "relative REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
   --dry-run --config "$CFG"
+
+# --- control-layer modes: plan and dry-run write nothing; unknown fails closed ---
+MODE="$(new_home)"
+export CLAUDE_LOG="$MODE/claude.log"
+export SUDO_LOG="$MODE/sudo.log"
+export BIN="$MODE/bin"
+: > "$CLAUDE_LOG"
+: > "$SUDO_LOG"
+unset REVEALFLEET_ROOT || true
+export REVKIT_CLAUDE_ADAPTER=0
+: > "$INFER_LOG"
+quiet_case() {
+  local label="$1" want="$2" state="$3"
+  shift 3
+  local before after out rc infer_before infer_after
+  before="$(snapshot "$MODE/home")"
+  infer_before="$(wc -c < "$INFER_LOG")"
+  out="$("$@")"
+  rc="${out%%$'\n'*}"
+  after="$(snapshot "$MODE/home")"
+  infer_after="$(wc -c < "$INFER_LOG")"
+  case "$want" in
+    zero) [ "$rc" = 0 ] || { fail "$label on $state home (rc=$rc ${out#*$'\n'})"; return 0; } ;;
+    nonzero) [ "$rc" != 0 ] || { fail "$label on $state home exited 0"; return 0; } ;;
+  esac
+  if [ "$before" = "$after" ] && [ "$infer_before" = "$infer_after" ] \
+    && [ ! -s "$CLAUDE_LOG" ] && [ ! -s "$SUDO_LOG" ]; then
+    pass "$label on $state home (rc=$rc, HOME and hook paths unchanged)"
+  else
+    fail "$label on $state home changed HOME, hooks, links, claude or sudo"
+  fi
+}
+mode_suite() {
+  local state="$1" plan_out good bad
+  quiet_case "bootstrap --control-layer plan writes nothing" zero "$state" \
+    run_boot "$MODE/home" --control-layer plan --config "$CFG"
+  quiet_case "library plan writes nothing" zero "$state" run_lib "$MODE/home" plan "$CFG"
+  REVKIT_CLAUDE_ADAPTER=1 quiet_case "library plan with the claude adapter writes nothing" zero "$state" \
+    run_lib "$MODE/home" plan "$CFG"
+  quiet_case "normal bootstrap --dry-run writes nothing" zero "$state" \
+    run_boot "$MODE/home" --dry-run --config "$CFG"
+  quiet_case "unknown CLI home operation fails closed" nonzero "$state" \
+    run_boot "$MODE/home" --control-layer bogus --config "$CFG"
+  quiet_case "CLI plan with a relative config fails closed" nonzero "$state" \
+    run_boot "$MODE/home" --control-layer plan --config relative/native-config.json
+  quiet_case "CLI apply with a wrong reviewed sha fails closed" nonzero "$state" \
+    run_boot "$MODE/home" --control-layer apply --config "$CFG" --plan "$CFG" \
+    --reviewed-sha 0000000000000000000000000000000000000000000000000000000000000000
+  quiet_case "library with no mode fails closed" nonzero "$state" run_lib "$MODE/home"
+  quiet_case "library unknown mode fails closed" nonzero "$state" run_lib "$MODE/home" bogus "$CFG"
+  quiet_case "library empty mode fails closed" nonzero "$state" run_lib "$MODE/home" "" "$CFG"
+  quiet_case "library plan without config fails closed" nonzero "$state" run_lib "$MODE/home" plan
+  quiet_case "library plan with a relative config fails closed" nonzero "$state" \
+    run_lib "$MODE/home" plan native-config.json
+  quiet_case "library plan with a missing config fails closed" nonzero "$state" \
+    run_lib "$MODE/home" plan "$TEST_ROOT/absent.json"
+  quiet_case "library plan with a directory config fails closed" nonzero "$state" \
+    run_lib "$MODE/home" plan "$TEST_ROOT"
+  quiet_case "library plan with an extra argument fails closed" nonzero "$state" \
+    run_lib "$MODE/home" plan "$CFG" extra
+  quiet_case "library apply without plan and sha fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG"
+  plan_out="$(run_lib "$MODE/home" plan "$CFG")"
+  good="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
+  printf '%s\n' "${plan_out#*$'\n'}" > "$good"
+  quiet_case "library apply with a malformed sha fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" not-a-sha
+  quiet_case "library apply with an uppercase sha fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1 | tr a-f A-F)"
+  quiet_case "library apply with a sha of other bytes fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$CFG" | cut -d ' ' -f 1)"
+  bad="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
+  sed 's/^config-sha256 .*/config-sha256 0000/' "$good" > "$bad"
+  quiet_case "library apply of a plan for another config fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$bad" "$(sha256sum < "$bad" | cut -d ' ' -f 1)"
+  REVKIT_CLAUDE_ADAPTER=1 quiet_case "library apply of a plan made without the adapter fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  LAYER_DRY_RUN=1 quiet_case "library apply in dry-run fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  ln -sf "$good" "$TEST_ROOT/plan-link"
+  quiet_case "library apply of a symlinked plan fails closed" nonzero "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$TEST_ROOT/plan-link" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+}
+mode_suite empty
+plan_out="$(run_lib "$MODE/home" plan "$CFG")"
+if [ "$(printf '%s\n' "${plan_out#*$'\n'}" | head -n 1)" = "revkit-native-home-plan v1" ] \
+  && printf '%s\n' "$plan_out" | grep -q 'plan only, nothing is written' \
+  && printf '%s\n' "$plan_out" | grep -q 'would copy'; then
+  pass "plan prints a versioned header and the would-copy list"
+else
+  fail "plan output lacks its header or listing"
+fi
+out="$(run_layer "$MODE/home")"
+if [ "${out%%$'\n'*}" = 0 ] && [ -f "$MODE/home/.revealui/hooks/m4-sudoers-fs-scanner.js" ] \
+  && [ -f "$MODE/home/.grok/hooks/m4-sudoers-fs-scan.json" ]; then
+  pass "reviewed apply of the exact plan writes the native home and hooks"
+else
+  fail "reviewed apply did not write the home: $out"
+fi
+: > "$INFER_LOG"
+printf 'user edit\n' >> "$MODE/home/.grok/config.toml"
+mode_suite populated
+if grep -q 'Native home NOT written: this install only validated the plan' "$BOOT"; then
+  pass "normal install says plainly that it does not write the native home"
+else
+  fail "normal install message does not say it leaves the native home unwritten"
+fi
 
 # --- default control-layer run ---
 BASE="$(new_home)"

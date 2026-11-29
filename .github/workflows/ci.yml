@@ -524,8 +524,28 @@ jobs:
           git config --global --get-all include.path | grep -qF 'shell/config/gitconfig'; assert "git include.path -> shell/config/gitconfig" $?
           test -f "$HOME/.config/revkit/identity.gitconfig"; assert "per-user identity.gitconfig seeded" $?
           git config --global --get core.hooksPath | grep -qF 'git-hooks'; assert "M-11 core.hooksPath -> repo git-hooks" $?
-          test -f "$HOME/.revealui/hooks/m4-sudoers-fs-scanner.js"; assert "M-4 scanner deployed to ~/.revealui/hooks" $?
+          test ! -e "$HOME/.revealui"; assert "install does not write the native home ~/.revealui" $?
+          test ! -e "$HOME/.grok/hooks"; assert "install does not project Grok hooks" $?
           test ! -e "$HOME/.claude"; assert "default run does not create ~/.claude" $?
+          exit "$fail"
+      - name: Plan writes nothing; reviewed apply of that exact plan writes the native home
+        run: |
+          set -uo pipefail   # NOT -e: accumulate all checks, fail at the end
+          fail=0
+          assert() {
+            if [ "$2" -eq 0 ]; then echo "ok   $1"; else echo "::error::FAILED $1"; fail=1; fi
+          }
+          cfg="$RUNNER_TEMP/native-config.json"
+          plan="$RUNNER_TEMP/native-home.plan"
+          bash bootstrap.sh --control-layer plan --config "$cfg" > "$plan"; assert "plan exits 0" $?
+          test ! -e "$HOME/.revealui" && test ! -e "$HOME/.grok/hooks"; assert "plan wrote nothing" $?
+          bash bootstrap.sh --control-layer apply --config "$cfg" --plan "$plan" \
+            --reviewed-sha 0000000000000000000000000000000000000000000000000000000000000000 >/dev/null 2>&1
+          test "$?" -ne 0 && test ! -e "$HOME/.revealui"; assert "apply with a wrong reviewed sha fails closed" $?
+          sha="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
+          bash bootstrap.sh --control-layer apply --config "$cfg" --plan "$plan" --reviewed-sha "$sha"; assert "reviewed apply exits 0" $?
+          test -f "$HOME/.revealui/hooks/m4-sudoers-fs-scanner.js"; assert "M-4 scanner deployed to ~/.revealui/hooks" $?
+          test ! -e "$HOME/.claude"; assert "apply does not create ~/.claude" $?
           grep -q 'hooks = false' "$HOME/.grok/config.toml"; assert "grok compat.claude hooks off by default" $?
           grep -q 'mcps = false' "$HOME/.grok/config.toml"; assert "grok compat.claude mcps off by default" $?
           grep -q 'sessions = false' "$HOME/.grok/config.toml"; assert "grok compat.claude sessions off by default" $?

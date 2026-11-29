@@ -6,12 +6,13 @@
 # projections of that native tree. This file never clones a vendor config
 # repo and never invokes the claude CLI.
 #
-# Claude adapter (off by default):
-#   bootstrap.sh --claude-adapter
-#   REVKIT_CLAUDE_ADAPTER=1
+# Claude adapter (off by default): REVKIT_CLAUDE_ADAPTER=1
 #
-# Test harness (skips privileged bootstrap steps):
-#   REVKIT_BOOTSTRAP_ONLY=control
+# Modes (revkit_bootstrap_control_layer):
+#   plan  <abs-config>                          prints the plan, writes nothing
+#   apply <abs-config> <abs-plan> <reviewed-sha256>
+#                                               writes only a reviewed plan
+# Anything else fails closed with status 2 before any effect.
 
 revkit_repo_root() {
   if [ -n "${REVKIT_ROOT:-}" ]; then
@@ -474,13 +475,17 @@ revkit_link_fleet() {
   echo "  Done."
 }
 
-revkit_bootstrap_control_layer() {
-  echo "[7] Writing native control home (~/.revealui)..."
+revkit_control_layer_steps() {
+  if [ "${DRY_RUN:-0}" -eq 1 ]; then
+    echo "[7] Native control home (~/.revealui): plan only, nothing is written"
+  else
+    echo "[7] Writing native control home (~/.revealui)..."
+  fi
   revkit_install_native_templates
   if revkit_claude_adapter_on; then
     echo "  Claude adapter requested. It projects pointers from the native home."
   else
-    echo "  Claude adapter: off (pass --claude-adapter or set REVKIT_CLAUDE_ADAPTER=1)"
+    echo "  Claude adapter: off (set REVKIT_CLAUDE_ADAPTER=1)"
   fi
 
   echo "[8] Deploying M-4 scanner to the native hooks directory..."
@@ -490,4 +495,77 @@ revkit_bootstrap_control_layer() {
 
   echo "[9] Wiring fleet rules via revcon (editor revealui; extra editors from REVKIT_LINK_EDITORS)..."
   revkit_link_fleet
+}
+
+revkit_control_layer_refuse() {
+  printf 'revkit control layer refused: %s\n' "$1" >&2
+  return 2
+}
+
+# An operator-supplied control file: absolute, no control bytes, a regular
+# readable file and not a symlink.
+revkit_control_layer_file() {
+  case "$1" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in
+    *[[:cntrl:]]*) return 1 ;;
+  esac
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]
+}
+
+# First lines of every plan. Apply requires the same header, so a plan made
+# for another source, config, native home or adapter choice is refused.
+revkit_control_layer_header() {
+  local repo config_sha
+  repo="$(revkit_repo_root)" || return 1
+  config_sha="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
+  printf 'revkit-native-home-plan v1\n'
+  printf 'source %s\n' "$repo"
+  printf 'config %s\n' "$1"
+  printf 'config-sha256 %s\n' "$config_sha"
+  printf 'native-home %s\n' "$(revkit_native_home)"
+  printf 'claude-adapter %s\n' "${REVKIT_CLAUDE_ADAPTER:-0}"
+}
+
+revkit_bootstrap_control_layer() {
+  local mode="${1:-}" config="${2:-}" plan="${3:-}" reviewed="${4:-}"
+  local header actual digest
+  case "$mode" in
+    plan)
+      [ "$#" -eq 2 ] || { revkit_control_layer_refuse "plan takes exactly one config path"; return 2; } ;;
+    apply)
+      [ "$#" -eq 4 ] || { revkit_control_layer_refuse "apply takes config, plan and reviewed sha256"; return 2; } ;;
+    *)
+      revkit_control_layer_refuse "unknown mode (use plan or apply)"
+      return 2 ;;
+  esac
+  revkit_control_layer_file "$config" \
+    || { revkit_control_layer_refuse "config must be an absolute regular file"; return 2; }
+  header="$(revkit_control_layer_header "$config")" \
+    || { revkit_control_layer_refuse "cannot describe the native home plan"; return 2; }
+
+  if [ "$mode" = plan ]; then
+    # Plan writes nothing: every step runs in dry-run inside a subshell.
+    printf '%s\n---\n' "$header"
+    ( DRY_RUN=1; revkit_control_layer_steps )
+    return $?
+  fi
+
+  [ "${DRY_RUN:-0}" -eq 0 ] || { revkit_control_layer_refuse "apply cannot run in dry-run"; return 2; }
+  revkit_control_layer_file "$plan" \
+    || { revkit_control_layer_refuse "plan must be an absolute regular file"; return 2; }
+  case "$reviewed" in
+    *[!0-9a-f]* | "") revkit_control_layer_refuse "reviewed sha256 must be 64 lowercase hex"; return 2 ;;
+  esac
+  [ "${#reviewed}" -eq 64 ] \
+    || { revkit_control_layer_refuse "reviewed sha256 must be 64 lowercase hex"; return 2; }
+  digest="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
+  [ "$digest" = "$reviewed" ] \
+    || { revkit_control_layer_refuse "plan digest differs from the reviewed sha256"; return 2; }
+  actual="$(head -n 6 "$plan")"
+  [ "$actual" = "$header" ] \
+    || { revkit_control_layer_refuse "plan was made for another source, config or home"; return 2; }
+  revkit_control_layer_steps
 }
