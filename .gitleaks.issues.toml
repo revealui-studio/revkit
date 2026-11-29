@@ -1,6 +1,6 @@
 # Issue/PR/comment-body gitleaks config for RevealUI.
 #
-# REGEX-CONFIG-BOUNDARY — this file contains gitleaks rule patterns per the
+# REGEX-CONFIG-BOUNDARY - this file contains gitleaks rule patterns per the
 # project no-regex rule (M2). gitleaks is the third-party regex engine; we
 # box its config strings here under the documented boundary exception.
 #
@@ -8,7 +8,7 @@
 # Code-side scanning continues to use .gitleaks.toml (default rules + repo
 # allowlists). This file extends those defaults with patterns that catch
 # the leak classes the 2026-05-11 issue-audit found across the open
-# issue corpus — Stripe object IDs, internal subdomains, private-repo
+# issue corpus - Stripe object IDs, internal subdomains, private-repo
 # path refs, founder home paths, Sentry DSNs, DB connection strings,
 # EVM wallets, personal-domain emails.
 #

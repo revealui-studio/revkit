@@ -43,7 +43,7 @@ PATTERNS=(
   # and gitleaks uses the default ruleset, so a bare token in docs/config
   # (*.md/*.yml/*.json/*.toml) slipped all three gates. This scanner runs over
   # ALL file types, closing that blind spot. Quote-split (j""oshu) so the
-  # GAP-116 workflow — which greps the literal token over *.sh — does not
+  # GAP-116 workflow - which greps the literal token over *.sh - does not
   # match this scanner's own source. \b keeps it from matching the full
   # joshua[-]v-dev form caught by lit-username above.
   "bare-username|j""oshu\\b|bare developer account-name token; use a placeholder"
@@ -135,7 +135,7 @@ EXCLUDE_FILES=(
 )
 
 # Note: `settings.local.json` and `.leakignore` are intentionally NOT in
-# EXCLUDE_FILES — both were flagged in Codex P2 review on revdev#55:
+# EXCLUDE_FILES - both were flagged in Codex P2 review on revdev#55:
 #
 #   - settings.local.json: a basename exclusion would silently allow an
 #     accidentally-committed local settings file (a likely place for
@@ -146,7 +146,7 @@ EXCLUDE_FILES=(
 #   - .leakignore: excluding the allowlist file means any private path
 #     or credential pasted into an entry or reason comment is never
 #     examined, even though the file ships in the public repo. Now
-#     scanned — keep .leakignore entries to path-globs + tags only.
+#     scanned - keep .leakignore entries to path-globs + tags only.
 
 
 if ! command -v grep >/dev/null 2>&1; then
@@ -195,7 +195,7 @@ is_ignored() {
   for i in "${!IGNORE_GLOBS[@]}"; do
     glob="${IGNORE_GLOBS[$i]}"
     tagspec="${IGNORE_TAGS[$i]}"
-    # Simple glob match — bash extglob via == with nocaseglob off.
+    # Simple glob match - bash extglob via == with nocaseglob off.
     # shellcheck disable=SC2053
     if [[ "$rel_path" == $glob ]]; then
       IFS=',' read -ra tagarr <<< "$tagspec"

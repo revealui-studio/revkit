@@ -42,7 +42,7 @@ shell/docker/.env
 !.claude/skills/
 !.claude/.revcon-manifest.json
 
-# Backups / binary archives — never track snapshots. check-no-private-leaks.sh
+# Backups / binary archives - never track snapshots. check-no-private-leaks.sh
 # excludes *.tar.gz and gitleaks does not unpack archives, so a tracked archive
 # silently bypasses every leak gate. Keep snapshots in the offline LTS archive.
 backups/
