@@ -11,26 +11,34 @@
 #   --check     (default) compare the installed file with the source. No root.
 #               Exit 0 in sync, 1 drift or absent, 2 error.
 #   --dry-run   show what --install would do. No root, no writes.
-#   --install   validate, then write atomically. Needs root. Idempotent: a
-#               file already in sync is left alone.
+#   --install   validate, then write atomically. Needs root and
+#               --expect-sha256. Idempotent: a file already in sync is left
+#               alone.
 #   --print     print the validated source bytes and exit.
 #
 # Options:
 #   --revcon DIR        revcon checkout (default: $REVEALFLEET_ROOT/revcon, then
 #                       REVEALFLEET_ROOT from /usr/local/lib/revkit/pin.env)
-#   --ref REF           git ref to read (default: origin/test)
-#   --source FILE       read this file instead of a git ref (reviewed copies only)
+#   --ref REF           full remote-tracking ref to read, under refs/remotes/
+#                       (default: refs/remotes/origin/test). Short names are
+#                       refused so a local tag or branch cannot shadow it.
+#   --source FILE       read this file instead of a git ref (reviewed copies
+#                       only; needs --expect-sha256 in every mode)
 #   --dest PATH         target path (default: /etc/grok/requirements.toml)
-#   --expect-sha256 HEX refuse unless the source bytes hash to HEX
+#   --expect-sha256 HEX refuse unless the source bytes hash to HEX. Required
+#                       for --install. Take HEX from the Security PASS line
+#                       and compare it with the merged blob before use.
 #   --replace-foreign   allow replacing an existing target that lacks the
 #                       managed-by marker (the old file is kept as .bak-<time>)
 #
 # Owner step (WSL):
 #   bash scripts/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
-#   sudo bash scripts/install-grok-policy.sh --install --revcon "$REVEALFLEET_ROOT/revcon"
+#   sudo bash scripts/install-grok-policy.sh --install --revcon "$REVEALFLEET_ROOT/revcon" \
+#     --expect-sha256 <reviewed sha256>
 #
 # Test knobs (tests only): REVKIT_GROK_POLICY_ALLOW_NONROOT=1 lets --install
-# run without root against a --dest outside /etc and skips ownership checks.
+# run without root against a --dest outside /etc and skips root ownership
+# checks (modes are still checked).
 
 set -euo pipefail
 
@@ -38,7 +46,7 @@ MARKER='# managed-by: revcon policy/grok/requirements.toml'
 POLICY_PATH='policy/grok/requirements.toml'
 MODE=check
 REVCON=""
-REF="origin/test"
+REF="refs/remotes/origin/test"
 SOURCE_FILE=""
 DEST="/etc/grok/requirements.toml"
 EXPECT_SHA=""
@@ -60,15 +68,37 @@ while [ $# -gt 0 ]; do
     --dest) [ $# -ge 2 ] || die "--dest needs a value"; DEST="$2"; shift ;;
     --expect-sha256) [ $# -ge 2 ] || die "--expect-sha256 needs a value"; EXPECT_SHA="$2"; shift ;;
     --replace-foreign) REPLACE_FOREIGN=1 ;;
-    -h | --help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift
 done
 
-if [ "$TEST_NONROOT" = "1" ] && [ "$DEST" = "/etc/grok/requirements.toml" ]; then
-  die "test knob set but --dest is the real target; refusing"
+canon_path() {
+  realpath -m -- "$1" 2>/dev/null || python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$1"
+}
+if [ "$TEST_NONROOT" = "1" ]; then
+  case "$(canon_path "$DEST")" in
+    /etc | /etc/*) die "test knob set but --dest is under /etc; refusing" ;;
+  esac
 fi
+
+if [ -n "$EXPECT_SHA" ] && ! printf '%s' "$EXPECT_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+  die "--expect-sha256 must be 64 lowercase hex characters"
+fi
+if [ "$MODE" = "install" ] && [ -z "$EXPECT_SHA" ]; then
+  die "--install needs --expect-sha256 <reviewed sha256> (from the Security PASS line)"
+fi
+if [ -n "$SOURCE_FILE" ] && [ -z "$EXPECT_SHA" ]; then
+  die "--source needs --expect-sha256 <reviewed sha256>"
+fi
+case "$REF" in
+  refs/remotes/*) ;;
+  *) die "--ref must be a full remote-tracking ref under refs/remotes/ (got: $REF)" ;;
+esac
+case "$REF" in
+  *..* | *' '* | *'^'* | *'~'* | *':'*) die "--ref has characters a plain ref name does not use: $REF" ;;
+esac
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -116,8 +146,10 @@ fetch_source() {
   # fsmonitor and allow a root reader on a user-owned checkout.
   local git_ro=(git --no-pager -c core.fsmonitor=false -c "safe.directory=$REVCON" -C "$REVCON")
   local commit
-  commit="$("${git_ro[@]}" rev-parse --verify --quiet "$REF^{commit}")" \
+  "${git_ro[@]}" show-ref --verify --quiet "$REF" \
     || die "ref not found in $REVCON: $REF (run git fetch there first)"
+  commit="$("${git_ro[@]}" rev-parse --verify --quiet "$REF^{commit}")" \
+    || die "ref does not name a commit in $REVCON: $REF"
   "${git_ro[@]}" cat-file blob "$commit:$POLICY_PATH" > "$SRC" 2>/dev/null \
     || die "$POLICY_PATH not found at $REF ($commit)"
   SRC_DESC="revcon $REF @ $commit"
@@ -127,6 +159,9 @@ validate_source() {
   grep -qxF "$MARKER" "$SRC" || die "source lacks marker line: $MARKER"
   if LC_ALL=C grep -q $'\xe2\x80\x94' "$SRC"; then
     die "source contains an em dash"
+  fi
+  if LC_ALL=C grep -q $'\xe2\x80\x93' "$SRC"; then
+    die "source contains an en dash"
   fi
   command -v python3 >/dev/null 2>&1 || die "python3 (3.11+) is required to validate TOML"
   python3 - "$SRC" <<'PY' || die "source failed validation (see above)"
@@ -180,12 +215,12 @@ check_target() {
   if [ "$TEST_NONROOT" != "1" ]; then
     [ "$(stat_uid "$DEST")" = 0 ] && [ "$(stat_gid "$DEST")" = 0 ] \
       || { say "drift: $DEST not owned by root:root"; rc=1; }
-    [ "$(stat_uid "$dir")" = 0 ] || { say "drift: $dir not owned by root"; rc=1; }
-    case "$(stat_mode "$dir")" in
-      755 | 750 | 700) ;;
-      *) say "drift: $dir mode $(stat_mode "$dir"), want 755"; rc=1 ;;
-    esac
+    [ "$(stat_uid "$dir")" = 0 ] && [ "$(stat_gid "$dir")" = 0 ] \
+      || { say "drift: $dir not owned by root:root"; rc=1; }
   fi
+  # Exactly 0755: other accounts (the agent account included) must be able
+  # to reach the file, and nobody but root may write the directory.
+  [ "$(stat_mode "$dir")" = 755 ] || { say "drift: $dir mode $(stat_mode "$dir"), want 755"; rc=1; }
   [ "$(stat_mode "$DEST")" = 644 ] || { say "drift: $DEST mode $(stat_mode "$DEST"), want 644"; rc=1; }
   return "$rc"
 }
@@ -204,7 +239,7 @@ case "$MODE" in
       say "in sync"
       exit 0
     fi
-    say "not in sync. Owner step: sudo bash $0 --install${REVCON:+ --revcon $REVCON}"
+    say "not in sync. Owner step: sudo bash $0 --install${REVCON:+ --revcon $REVCON} --expect-sha256 <reviewed sha256>"
     exit 1
     ;;
 esac
@@ -234,7 +269,7 @@ if [ "$MODE" = "dry-run" ]; then
 fi
 
 if [ "$TEST_NONROOT" != "1" ] && [ "$(id -u)" -ne 0 ]; then
-  die "--install needs root. Run: sudo bash $0 --install${REVCON:+ --revcon $REVCON}"
+  die "--install needs root. Run: sudo bash $0 --install${REVCON:+ --revcon $REVCON} --expect-sha256 $EXPECT_SHA"
 fi
 
 OWN=()
@@ -242,15 +277,16 @@ OWN=()
 if [ ! -d "$DIR" ]; then
   install -d -m 0755 ${OWN[@]+"${OWN[@]}"} "$DIR"
 fi
-if [ "$TEST_NONROOT" != "1" ]; then
-  chown 0:0 "$DIR"
-  chmod 0755 "$DIR"
-fi
+[ "$TEST_NONROOT" = "1" ] || chown 0:0 "$DIR"
+chmod 0755 "$DIR"
 if [ "$FOREIGN" -eq 1 ]; then
-  cp -p -- "$DEST" "$DEST.bak-$(date +%Y%m%d%H%M%S)"
+  BAK="$(mktemp "$DEST.bak-$(date +%Y%m%d%H%M%S)-XXXXXX")"
+  cp -p -- "$DEST" "$BAK"
+  say "kept the previous file as $BAK"
 fi
 TMP_DEST="$(mktemp "$DIR/.requirements.toml.XXXXXX")"
 install -m 0644 ${OWN[@]+"${OWN[@]}"} "$SRC" "$TMP_DEST"
+sync "$TMP_DEST" 2>/dev/null || sync
 mv -f -- "$TMP_DEST" "$DEST"
 say "wrote $DEST"
 

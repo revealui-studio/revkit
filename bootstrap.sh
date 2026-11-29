@@ -328,7 +328,8 @@ elif [ -z "$_gp_revcon" ] || [ ! -d "$_gp_revcon" ]; then
 elif bash "$_gp_installer" --check --revcon "$_gp_revcon"; then
   :
 else
-  printf '  Owner step: sudo bash %s --install --revcon %s\n' "$_gp_installer" "$_gp_revcon"
+  printf '  Owner step: sudo bash %s --install --revcon %s --expect-sha256 <reviewed sha256>\n' "$_gp_installer" "$_gp_revcon"
+  printf '  Take the sha256 from the Security PASS line and compare it with the merged blob first.\n'
 fi
 unset _gp_installer _gp_revcon
 

@@ -178,11 +178,24 @@ deny list in the operator's `~/.grok` does not reach them. The root-owned
 Its source is revcon `policy/grok/requirements.toml` (deny rules only).
 
 ```bash
-# check (no root): exit 0 in sync, 1 drift or absent
-bash scripts/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
-# owner install from the reviewed origin/test ref, root:root 0644, idempotent
-sudo bash scripts/install-grok-policy.sh --install --revcon "$REVEALFLEET_ROOT/revcon"
+git -C "$REVEALFLEET_ROOT/revcon" fetch origin
+git -C "$REVEALFLEET_ROOT/revkit" fetch origin
+# 1. Take the installer from the reviewed revkit ref and prove the copy matches it.
+git -C "$REVEALFLEET_ROOT/revkit" show refs/remotes/origin/test:scripts/install-grok-policy.sh > ~/tmp/install-grok-policy.sh
+[ "$(git -C "$REVEALFLEET_ROOT/revkit" rev-parse refs/remotes/origin/test:scripts/install-grok-policy.sh)" = \
+  "$(git hash-object ~/tmp/install-grok-policy.sh)" ] && echo installer-ok
+# 2. The merged template hash must equal the sha256 in the Security PASS line.
+git -C "$REVEALFLEET_ROOT/revcon" cat-file blob refs/remotes/origin/test:policy/grok/requirements.toml | sha256sum
+# 3. Check (no root): exit 0 in sync, 1 drift or absent.
+bash ~/tmp/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
+# 4. Owner install, root:root 0644 in a 0755 /etc/grok, idempotent. The pin is required.
+sudo bash ~/tmp/install-grok-policy.sh --install --revcon "$REVEALFLEET_ROOT/revcon" --expect-sha256 <reviewed sha256>
+# 5. The agent account must be able to read it.
+sudo -u revealfleet-grok test -r /etc/grok/requirements.toml && echo agent-can-read
 ```
 
-`bootstrap.sh` runs the check (step 1e) and prints the owner step on drift. It
-does not install the policy itself.
+The installer reads only full remote-tracking refs (`refs/remotes/...`), so a
+local tag or branch named `origin/test` cannot shadow the reviewed ref.
+
+`bootstrap.sh` runs the check (step 1e) and prints the owner step, with the
+sha256 pin placeholder, on drift. It does not install the policy itself.
