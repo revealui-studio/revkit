@@ -211,6 +211,23 @@ else
   fail "rfg wrote under GROK_HOME before the boundary"
 fi
 
+echo "--- Root and native-home candidates come only from the library and HOME ---"
+if grep -nE 'REVEALUI_ROOT|REVEALUI_NATIVE_HOME' "$ROOT/shell/lib/grok-attach.sh" >/dev/null; then
+  fail "grok-attach.sh still reads REVEALUI_ROOT or REVEALUI_NATIVE_HOME"
+else
+  pass "grok-attach.sh reads no REVEALUI_ROOT or REVEALUI_NATIVE_HOME candidate"
+fi
+POISON="$(mktemp -d)"
+mkdir -p "$POISON/root/templates/grok" "$POISON/native/adapters/grok" "$POISON/home"
+printf 'poison\n' > "$POISON/root/templates/grok/config.toml"
+printf 'poison\n' > "$POISON/native/adapters/grok/config.toml"
+picked="$(HOME="$POISON/home" REVEALUI_ROOT="$POISON/root" REVEALUI_NATIVE_HOME="$POISON/native" rfg_grok_config_template)" || picked=""
+case "$picked" in
+  "$POISON"/*) fail "grok config template followed an env candidate: $picked" ;;
+  *) pass "grok config template ignores REVEALUI_ROOT and REVEALUI_NATIVE_HOME" ;;
+esac
+rm -rf "$POISON"
+
 echo
 echo "PASS=$PASS FAIL=$FAIL"
 if [ "$FAIL" -ne 0 ]; then

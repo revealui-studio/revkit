@@ -26,7 +26,6 @@
 #                        # bootstrap env, optional claim, optional claude
 #
 # Override fleet root: REVEALFLEET_ROOT
-# Skip MCP load: REVEALUI_MCP_ENV_SKIP=1
 # Strict MCP (die if token missing): RFC_MCP_STRICT=1
 # Force worktree base ref: RFG_WORKTREE_REF=test
 
@@ -136,9 +135,6 @@ else
 fi
 
 load_mcp() {
-  if [ "${REVEALUI_MCP_ENV_SKIP:-0}" = 1 ]; then
-    return 0
-  fi
   # Claude can launch without RevealUI MCP; Grok (rfg) is strict by default.
   REVEALUI_MCP_ENV_STRICT="${REVEALUI_MCP_ENV_STRICT:-${RFC_MCP_STRICT:-0}}"
   export REVEALUI_MCP_ENV_STRICT

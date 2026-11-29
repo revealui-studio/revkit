@@ -22,9 +22,7 @@
 #                        # bootstrap env, optional claim, optional grok
 #
 # Override fleet root: REVEALFLEET_ROOT
-# Skip MCP load: REVEALUI_MCP_ENV_SKIP=1
 # Non-strict (launch even if token missing): REVEALUI_MCP_ENV_STRICT=0
-# Skip worktree-ref inject: RFG_WORKTREE_REF_SKIP=1
 # Force worktree base ref: RFG_WORKTREE_REF=test
 # Skip Grok vendor-hook attach: RFG_GROK_ATTACH_SKIP=1
 # Audit-storm cleanup runs from the root sweeper timer, not this launcher.
@@ -197,9 +195,6 @@ else
 fi
 
 load_mcp_strict() {
-  if [ "${REVEALUI_MCP_ENV_SKIP:-0}" = 1 ]; then
-    return 0
-  fi
   REVEALUI_MCP_ENV_STRICT="${REVEALUI_MCP_ENV_STRICT:-1}"
   export REVEALUI_MCP_ENV_STRICT
   _revealui_mcp_env_load
@@ -237,11 +232,6 @@ _resolve_integration_ref() {
 # If argv requests a worktree and no --ref/--worktree-ref is set, inject --ref <integration>.
 # Grok defaults worktree base to the source checkout HEAD; that is wrong on feature branches.
 _inject_worktree_ref() {
-  if [ "${RFG_WORKTREE_REF_SKIP:-0}" = 1 ]; then
-    RFG_GROK_ARGS=("$@")
-    return 0
-  fi
-
   local has_worktree=0 has_ref=0
   local -a out=()
   local arg next

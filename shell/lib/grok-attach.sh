@@ -18,8 +18,7 @@ rfg_grok_home_src() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   for f in \
     "$here/../grok-home" \
-    "$here/grok-home" \
-    "${REVEALUI_ROOT:-}/shell/grok-home"
+    "$here/grok-home"
   do
     if [ -n "$f" ] && [ -f "$f/AGENTS.md" ]; then
       printf '%s\n' "$f"
@@ -33,10 +32,9 @@ rfg_grok_home_src() {
 rfg_grok_config_template() {
   local here f native
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
-  native="${REVEALUI_NATIVE_HOME:-${HOME:-}/.revealui}/adapters/grok/config.toml"
+  native="${HOME:-}/.revealui/adapters/grok/config.toml"
   for f in \
     "$native" \
-    "${REVEALUI_ROOT:-}/templates/grok/config.toml" \
     "$here/../../templates/grok/config.toml"
   do
     if [ -n "$f" ] && [ -f "$f" ]; then

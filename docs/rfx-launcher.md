@@ -41,8 +41,8 @@ rfx -- resume <session-uuid>
 
 Codex `--worktree` has no base ref and would branch from the checkout HEAD.
 `rfx` refuses that unless HEAD is already the integration branch. Create the
-worktree with `rfx open <repo> <label>` instead. `RFG_WORKTREE_REF_SKIP=1`
-disables the guard.
+worktree with `rfx open <repo> <label>` instead. The guard has no
+environment bypass.
 
 `rfx env` prints only `REVEALUI_MCP_URL` and `REVEALUI_MCP_TOKEN_VAULT_PATH`.
 It never prints `REVEALUI_MCP_TOKEN`.
@@ -86,11 +86,8 @@ cd ~/revealfleet/revkit && bash bootstrap.sh
 | Variable | Role |
 |----------|------|
 | `REVEALFLEET_ROOT` | fleet root override |
-| `REVEALUI_MCP_ENV_SKIP=1` | do not load the MCP token |
 | `REVEALUI_MCP_ENV_STRICT=0` | launch even if the token is missing |
-| `RFX_MCP_ATTACH_SKIP=1` | do not pass RevealUI MCP `-c` overrides |
 | `RFX_REVEALUI_POINTER_SKIP=1` | do not point Codex at `.revealui` when `AGENTS.md` is absent |
 | `RFX_DRY_RUN=1` | same as `--dry-run` |
 | `RFG_WORKTREE_REF` | force the worktree base ref (`rfx open`) |
-| `RFG_WORKTREE_REF_SKIP=1` | allow Codex `--worktree` off a non-integration HEAD |
 | `RFG_STORM_PREFLIGHT_SKIP=1` | skip the manual preflight script |

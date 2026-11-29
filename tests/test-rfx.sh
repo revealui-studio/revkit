@@ -127,6 +127,12 @@ else
   fail "README missing the rfx section"
 fi
 
+if grep -nE 'REVEALUI_MCP_ENV_SKIP|RFG_WORKTREE_REF_SKIP|RFX_MCP_ATTACH_SKIP' \
+  "$ROOT/shell/bin/rfg.sh" "$ROOT/shell/bin/rfx.sh" "$ROOT/shell/bin/rfc.sh" >/dev/null; then
+  fail "a launcher still honors a same-user MCP or worktree-ref skip variable"
+else
+  pass "launchers honor no same-user MCP or worktree-ref skip variable"
+fi
 if grep -q $'\u2014' "$RFX" "$SHELLRC" "$DOCS"; then
   fail "em dash in new rfx files"
 else
@@ -170,7 +176,6 @@ chmod +x "$TMP/bin/codex"
 
 export PATH="$TMP/bin:/usr/bin:/bin"
 export REVEALFLEET_ROOT="$TMP/fleet"
-export REVEALUI_MCP_ENV_SKIP=1
 unset REVEALUI_MCP_TOKEN || true
 
 echo "--- Denial path: checkout rfx is refused at the principal boundary ---"

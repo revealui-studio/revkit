@@ -27,9 +27,7 @@
 #                        # bootstrap env, optional claim, optional codex
 #
 # Override fleet root: REVEALFLEET_ROOT
-# Skip MCP load: REVEALUI_MCP_ENV_SKIP=1
 # Non-strict (launch even if token missing): REVEALUI_MCP_ENV_STRICT=0
-# Skip RevealUI MCP attach flags for codex: RFX_MCP_ATTACH_SKIP=1
 # Worktree base is the trusted canonical policy PR base; CLI worktree overrides are refused.
 # Dry run: RFX_DRY_RUN=1 (same as --dry-run)
 
@@ -214,9 +212,6 @@ if ! _rfx_source_lib revealui-mcp-env.sh; then
 fi
 
 load_mcp_strict() {
-  if [ "${REVEALUI_MCP_ENV_SKIP:-0}" = 1 ]; then
-    return 0
-  fi
   REVEALUI_MCP_ENV_STRICT="${REVEALUI_MCP_ENV_STRICT:-1}"
   export REVEALUI_MCP_ENV_STRICT
   _revealui_mcp_env_load
@@ -256,7 +251,6 @@ _resolve_integration_ref() {
 _rfx_guard_codex_worktree() {
   local root="$1"
   shift
-  [ "${RFG_WORKTREE_REF_SKIP:-0}" = 1 ] && return 0
   local a has=0
   for a in "$@"; do
     case "$a" in
@@ -268,7 +262,7 @@ _rfx_guard_codex_worktree() {
   ref="$(_resolve_integration_ref "$root")"
   head="$(git -C "$root" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
   if [ "$head" != "$ref" ]; then
-    die "codex --worktree would branch from HEAD '$head', not integration '$ref'. Use: rfx open <repo> <label> (or RFG_WORKTREE_REF_SKIP=1)"
+    die "codex --worktree would branch from HEAD '$head', not integration '$ref'. Use: rfx open <repo> <label>"
   fi
 }
 
@@ -300,7 +294,6 @@ RFX_CODEX_PRE+=(-c "developer_instructions=$(_toml_str "$_rfx_native_context")")
 # the product, so rfx passes -c overrides. Only the env var NAME goes on argv;
 # Codex reads the bearer token from the environment.
 _rfx_mcp_args() {
-  [ "${RFX_MCP_ATTACH_SKIP:-0}" = 1 ] && return 0
   [ -n "${REVEALUI_MCP_TOKEN:-}" ] || return 0
   local cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
   if [ -f "$cfg" ] && grep -Eq '^\[mcp_servers\.("?)revealui("?)\]' "$cfg"; then
@@ -471,9 +464,7 @@ _rfx_print_plan() {
   echo "mode: $(_rfx_mode_report)"
   echo "codex: $bin ($("$bin" --version 2>/dev/null || echo 'version unknown'))"
   echo "storm sweep: root timer (revealfleet-audit-storm-sweep@<operator>.timer), not this launcher"
-  if [ "${REVEALUI_MCP_ENV_SKIP:-0}" = 1 ]; then
-    echo "mcp: skipped (REVEALUI_MCP_ENV_SKIP=1)"
-  elif [ -n "${REVEALUI_MCP_TOKEN:-}" ]; then
+  if [ -n "${REVEALUI_MCP_TOKEN:-}" ]; then
     echo "mcp: token loaded from revvault (${REVEALUI_MCP_TOKEN_VAULT_PATH:-?}), url ${REVEALUI_MCP_URL:-?}"
   else
     echo "mcp: no token loaded"

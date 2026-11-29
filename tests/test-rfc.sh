@@ -37,7 +37,6 @@ chmod +x "$TMP/bin/claude"
 export PATH="$TMP/bin:/usr/bin:/bin"
 unset REVEALFLEET_ROOT REVFLEET_ROOT REVEALUI_ROOT || true
 export REVEALFLEET_ROOT="$TMP/fleet"
-export REVEALUI_MCP_ENV_SKIP=1
 unset REVEALUI_MCP_TOKEN || true
 export GIT_AUTHOR_NAME='rfc-test'
 export GIT_AUTHOR_EMAIL='rfc-test@example.com'

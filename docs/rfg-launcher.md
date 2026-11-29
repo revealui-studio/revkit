@@ -52,7 +52,7 @@ rfg usage-delta <rfg-sid> [bare-sid]  # GAP-496 token delta vs bare grok
 rfg revealui --worktree=fix-gap-xxx "…"
 # → rfg injects `--ref test` when you omit --ref / --worktree-ref
 # Prefer origin/test when present, else origin/main. Override with RFG_WORKTREE_REF=…
-# Disable inject: RFG_WORKTREE_REF_SKIP=1
+# The inject has no environment bypass.
 
 Before launch and worktree create, `rfg` runs the fleet integration-ref
 sync (`sync-test` / `fleet-sync-integration --auto`) so the local
@@ -157,9 +157,7 @@ Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data pl
 | `REVEALFLEET_ROOT` | bootstrap pin (absolute). Never `$HOME/revealfleet` at runtime. |
 | `REVEALUI_MCP_URL` | `https://api.revealui.com/api/mcp` |
 | `REVEALUI_MCP_TOKEN_VAULT_PATH` | `revealui/dev/mcp/cli-token` |
-| `REVEALUI_MCP_ENV_SKIP=1` | skip vault (debug) |
 | `RFG_WORKTREE_REF` | auto: `test` if `origin/test` else `main` |
-| `RFG_WORKTREE_REF_SKIP=1` | do not inject `--ref` on `--worktree` |
 | `RFG_WT_ROOT` | `$REVEALFLEET_ROOT/.wt` |
 | `REVEALUI_CLAIMS_DIR` | `$HOME/.local/share/revealui/claims` |
 | `REVEALUI_WT_ENV_DIR` | `$HOME/.local/share/revealui/worktree-env` |
