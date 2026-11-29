@@ -51,7 +51,8 @@ PATTERNS=(
   "abs-windows-user|[Cc]:[\\\\/]Users[\\\\/][A-Za-z0-9_-]+|absolute Windows user path (C:\\\\Users\\\\<name>)"
   "abs-wsl-windows-user|/mnt/[a-z]/Users/[A-Za-z0-9_-]+|WSL mount of a Windows user path (/mnt/c/Users/<name>)"
   "private-jv-repo|[~/][A-Za-z][A-Za-z0-9._-]*/\\.jv|private planning checkout under a named fleet directory"
-  "private-jv-name|revealui-jv|private repo name (revealui-jv)"
+  # private-jv-name (the exact GitHub repo identifier) is not committed.
+  # CI loads it from PRIVATE_LEAK_PATTERNS. See the loader below.
   "lts-drive|/mnt/[Ee]/|LTS drive mount path (WSL /mnt/e or /mnt/E)"
   # Windows face of the LTS drive (E: -> /mnt/e). This is a cross-platform
   # repo with a large PowerShell/docs surface where the WSL mount form never
@@ -72,6 +73,52 @@ PATTERNS=(
   "fleet-master-index|MASTER""_INDEX|prose reference to the private fleet index file; use a neutral term"
   "internal-coord-hub|internal coordination ""hub|prose reference to the private planning repo; use a neutral term"
 )
+
+# Additional patterns from the org Actions secret PRIVATE_LEAK_PATTERNS, an
+# explicit file, or a gitignored local file. Format: one tag|ERE_regex|reason
+# line per line. Comments starting with # and blank lines are skipped. The
+# committed array above must not contain the private repository identifier.
+# That value lives only in the secret or the local file. Do not print the
+# loaded lines.
+load_private_leak_patterns() {
+  local line lineno=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    lineno=$((lineno + 1))
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    case "$line" in
+      *'|'*'|'*) ;;
+      *)
+        echo "[leak-check] error: PRIVATE_LEAK_PATTERNS line ${lineno} is not tag|regex|reason." >&2
+        exit 2
+        ;;
+    esac
+    PATTERNS+=("$line")
+    extra_count=$((extra_count + 1))
+  done
+}
+
+extra_count=0
+if [[ -n "${PRIVATE_LEAK_PATTERNS:-}" ]]; then
+  load_private_leak_patterns <<< "${PRIVATE_LEAK_PATTERNS}"
+fi
+if [[ -n "${PRIVATE_LEAK_PATTERNS_FILE:-}" ]]; then
+  if [[ ! -f "${PRIVATE_LEAK_PATTERNS_FILE}" ]]; then
+    echo "[leak-check] error: PRIVATE_LEAK_PATTERNS_FILE not found." >&2
+    exit 2
+  fi
+  load_private_leak_patterns < "${PRIVATE_LEAK_PATTERNS_FILE}"
+fi
+if [[ -f "$REPO_ROOT/.private-leak-patterns.local" ]]; then
+  load_private_leak_patterns < "$REPO_ROOT/.private-leak-patterns.local"
+fi
+
+if [[ "${GITHUB_ACTIONS:-}" == "true" && "${PRIVATE_LEAK_ALLOW_EMPTY:-}" != "1" && "$extra_count" -eq 0 ]]; then
+  echo "[leak-check] error: PRIVATE_LEAK_PATTERNS is missing or empty." >&2
+  echo "[leak-check] CI fails closed until the org Actions secret PRIVATE_LEAK_PATTERNS is set and visible to this repo." >&2
+  exit 2
+fi
 
 # Directories / file globs to exclude from the scan.
 # Includes common gitignored build/dev-shell artifact dirs so the script

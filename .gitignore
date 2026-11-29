@@ -50,3 +50,6 @@ backups/
 *.tgz
 *.tar
 *.zip
+
+# Local private-leak pattern list (never commit). See scripts/check-no-private-leaks.sh.
+.private-leak-patterns.local
