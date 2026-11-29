@@ -1,0 +1,19 @@
+[Unit]
+Description=RevealFleet audit-storm sweep for %i (orphaned du/find only)
+Documentation=file:///usr/local/lib/revkit/kill-audit-storms.sh
+
+[Service]
+Type=oneshot
+# Root-installed sweeper only; never a checkout or fleet-selected path.
+ExecStart=/usr/bin/bash /usr/local/lib/revkit/kill-audit-storms.sh
+Environment=AUDIT_STORM_MIN_AGE_SEC=600
+# Instance is the operator account; the sweeper matches storms under its HOME.
+Environment=HOME=/home/%i
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+TimeoutStartSec=60

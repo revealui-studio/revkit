@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# rfg-storm-preflight: called from rfg before sync, MCP load, and grok.
+# rfg-storm-preflight: manual pre-launch sweep (launchers no longer call it;
+# the root revealfleet-audit-storm-sweep@<operator>.timer clears storms on a schedule).
 # Clears known audit du/find storms. Warns on stderr if a matching process
 # is still in uninterruptible disk sleep, then continues. Never hard-fails launch.
 # The sweeper skips a process whose ancestor chain includes codex, rfx, grok,
@@ -19,8 +20,7 @@ _script=""
 _c=""
 for _c in \
   "$_here/kill-audit-storms.sh" \
-  "/usr/local/lib/revkit/kill-audit-storms.sh" \
-  "${REVEALUI_ROOT:-}/shell/lib/kill-audit-storms.sh"
+  "/usr/local/lib/revkit/kill-audit-storms.sh"
 do
   if [ -n "$_c" ] && [ -f "$_c" ]; then
     _script="$_c"

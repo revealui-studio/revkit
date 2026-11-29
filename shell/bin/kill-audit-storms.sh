@@ -9,8 +9,7 @@ c=""
 for c in \
   "$here/../lib/kill-audit-storms.sh" \
   "$here/../lib/revkit/kill-audit-storms.sh" \
-  "/usr/local/lib/revkit/kill-audit-storms.sh" \
-  "${REVEALUI_ROOT:-}/shell/lib/kill-audit-storms.sh"
+  "/usr/local/lib/revkit/kill-audit-storms.sh"
 do
   if [ -n "$c" ] && [ -f "$c" ]; then
     exec bash "$c" "$@"

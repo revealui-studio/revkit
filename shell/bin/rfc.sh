@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # rfc, the RevealFleet Claude launcher (WSL / native Linux / macOS)
 #
-# Starts a `claude` session rooted in a RevealFleet repo, running in the current
+# Starts a `claude` session rooted in a revealfleet repo, running in the current
 # POSIX shell. On WSL this is the entire point: claude's Bash tool-calls run
 # native (`git status`, not `wsl.exe -d Ubuntu -- bash -lc '... git status'`).
 # The wsl.exe wrapper is (a) un-allowlistable (the payload is an opaque string,
@@ -32,42 +32,70 @@
 
 set -euo pipefail
 
+# Enter the kernel principal boundary before fleet libraries, Git synchronization,
+# operator binary resolution or any vault lookup. No environment bypass.
+_revealfleet_self="$(readlink -f "${BASH_SOURCE[0]}")"
+_revealfleet_here="$(dirname "$_revealfleet_self")"
+_revealfleet_runtime=""
+for _revealfleet_candidate in \
+  "$_revealfleet_here/../lib/agent-runtime.py" \
+  "$(dirname "$_revealfleet_here")/lib/revkit/agent-runtime.py"
+do
+  if [ -f "$_revealfleet_candidate" ]; then
+    _revealfleet_runtime="$_revealfleet_candidate"
+    break
+  fi
+done
+if [ -z "$_revealfleet_runtime" ]; then
+  echo "revealfleet_agent_runtime_denied: maintained bootstrap policy required" >&2
+  exit 1
+fi
+if ! /usr/bin/python3 -I "$_revealfleet_runtime" verify claude "$_revealfleet_self" >/dev/null 2>&1; then
+  # Replace this operator process; a child exit code cannot authorize resuming
+  # the original operator shell or loading its credentials.
+  exec /usr/bin/python3 -I "$_revealfleet_runtime" guard claude "$_revealfleet_self" "$@"
+fi
+
 _load_fleet_root_lib() {
   local here f
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   for f in \
     "$here/../lib/fleet-root.sh" \
-    "$(dirname "$here")/lib/revkit/fleet-root.sh" \
-    "${REVEALUI_ROOT:-}/shell/lib/fleet-root.sh"
+    "$(dirname "$here")/lib/revkit/fleet-root.sh"
   do
     if [ -n "$f" ] && [ -f "$f" ]; then
       # shellcheck disable=SC1090
       . "$f"
-      return 0
+      return $?
     fi
   done
   return 1
 }
 _load_fleet_root_lib || {
-  echo "revkit: fleet-root.sh is missing; reinstall revkit with bootstrap.sh" >&2
-  exit 1
-}
-_rfc_root_rc=0
-FLEET_ROOT="$(rfg_resolve_fleet_root)" || _rfc_root_rc=$?
-# 78 is the legacy ~/revfleet ban. Do not continue into worktree create.
-if [ "$_rfc_root_rc" -eq 78 ]; then
+  echo "revealfleet: fleet-root.sh is missing or invalid" >&2
   exit 78
-fi
-unset _rfc_root_rc
+}
+FLEET_ROOT="$(rfg_resolve_fleet_root)" || {
+  _revealfleet_root_status=$?
+  [ "$_revealfleet_root_status" -eq 1 ] || exit "$_revealfleet_root_status"
+}
+# Validate explicit planning before any sync, credentials or vendor action.
+__rv_planning_root >/dev/null || {
+  _revealfleet_root_status=$?
+  [ "$_revealfleet_root_status" -eq 1 ] || exit "$_revealfleet_root_status"
+}
 
 die() { echo "rfc: $*" >&2; exit 1; }
 
 # Fast-forward idle local integration refs (test/main). Never switches branches.
 _sync_integration() {
   local repo="${1:-}"
-  local planning script
-  [ -n "${REVEALFLEET_PLANNING:-}" ] || return 0
-  planning="$(__rv_planning_root)" || return 1
+  local planning script status
+  planning="$(__rv_planning_root)" || {
+    status=$?
+    [ "$status" -eq 1 ] && return 0
+    return "$status"
+  }
   script="$planning/scripts/fleet-sync-integration.js"
   [ -f "$script" ] || return 0
   if [ -n "$repo" ]; then
@@ -89,14 +117,13 @@ _load_mcp_lib() {
   local candidates=(
     "$here/../lib/revealui-mcp-env.sh"
     "$(dirname "$here")/lib/revkit/revealui-mcp-env.sh"
-    "${REVEALUI_ROOT:-}/shell/lib/revealui-mcp-env.sh"
   )
   local f
   for f in "${candidates[@]}"; do
     if [ -n "$f" ] && [ -f "$f" ]; then
       # shellcheck disable=SC1090
       . "$f"
-      return 0
+      return $?
     fi
   done
   return 1
@@ -119,12 +146,7 @@ load_mcp() {
 }
 
 resolve_claude() {
-  if command -v claude >/dev/null 2>&1; then command -v claude; return 0; fi
-  local c
-  for c in "$HOME/.local/bin.override/claude" "$HOME/.local/bin/claude"; do
-    [ -x "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
 # Integration base for new worktrees: origin/test when present, else origin/main.
@@ -165,8 +187,7 @@ _resolve_helper() {
   for c in \
     "$d/$name" \
     "/usr/local/bin/$name" \
-    "$HOME/.local/bin/$name" \
-    "${REVEALUI_ROOT:-}/shell/bin/$name"
+    "$HOME/.local/bin/$name"
   do
     [ -n "$c" ] && [ -x "$c" ] && { echo "$c"; return 0; }
   done
@@ -178,13 +199,12 @@ _load_worktree_env_lib() {
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
   for f in \
     "$here/../lib/worktree-env.sh" \
-    "$(dirname "$here")/lib/revkit/worktree-env.sh" \
-    "${REVEALUI_ROOT:-}/shell/lib/worktree-env.sh"
+    "$(dirname "$here")/lib/revkit/worktree-env.sh"
   do
     if [ -n "$f" ] && [ -f "$f" ]; then
       # shellcheck disable=SC1090
       . "$f"
-      return 0
+      return $?
     fi
   done
   return 1
@@ -214,7 +234,11 @@ case "$cmd" in
     ;;
   bootstrap)
     shift || true
-    _load_worktree_env_lib || die "worktree-env.sh not found (re-run revkit bootstrap)"
+    _load_worktree_env_lib || {
+      _revealfleet_root_status=$?
+      [ "$_revealfleet_root_status" -eq 78 ] && exit 78
+      die "worktree-env.sh not found (re-run revkit bootstrap)"
+    }
     path="${1:-$PWD}"
     label="${2:-}"
     envf="$(rfg_write_worktree_env "$path" "$label")"
@@ -229,7 +253,11 @@ case "$cmd" in
     ;;
   claim)
     shift || true
-    _load_worktree_env_lib || die "worktree-env.sh not found (re-run revkit bootstrap)"
+    _load_worktree_env_lib || {
+      _revealfleet_root_status=$?
+      [ "$_revealfleet_root_status" -eq 78 ] && exit 78
+      die "worktree-env.sh not found (re-run revkit bootstrap)"
+    }
     sub="${1:-list}"
     shift || true
     case "$sub" in
@@ -262,7 +290,11 @@ case "$cmd" in
     ;;
   open)
     shift || true
-    _load_worktree_env_lib || die "worktree-env.sh not found (re-run revkit bootstrap)"
+    _load_worktree_env_lib || {
+      _revealfleet_root_status=$?
+      [ "$_revealfleet_root_status" -eq 78 ] && exit 78
+      die "worktree-env.sh not found (re-run revkit bootstrap)"
+    }
     open_repo="${1:-}"
     open_label="${2:-}"
     [ -n "$open_repo" ] && [ -n "$open_label" ] || die "usage: rfc open <repo> <label> [--claim surface] [--no-agent] [claude-args…]"

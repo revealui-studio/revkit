@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# rfx - RevealFleet Codex launcher (WSL / native Linux / macOS)
+# rfx - revealfleet Codex launcher (WSL / native Linux principal boundary)
 #
-# Starts an OpenAI Codex CLI session rooted in a RevealFleet repo with the same
-# fleet root, worktree env, storm preflight and Level 1 RevealUI MCP env as rfg.
+# Starts an OpenAI Codex CLI session rooted in a revealfleet repo with the same
+# fleet root, worktree env and Level 1 RevealUI MCP env as rfg.
 # Codex counterpart of rfg (Grok) and rfc (Claude).
 #
 # Usage:
 #   rfx                  # use $PWD if inside the fleet (root or repo)
 #   rfx revealui         # cd product checkout + load MCP env + exec codex
-#   rfx / rfx . at fleet root starts a fleet-root session (does not exit 2)
+#   rfx / rfx . at fleet root resolves the reviewed default target
 #   rfx revealui -- --search "fix x"  # args after -- pass through to codex
 #   rfx -- <codex args>  # $PWD target, everything after -- goes to codex
-#   rfx -- resume --last # explicit resume. rfx does not auto-continue
 #   rfx --dry-run [repo] [-- args]    # print the launch plan; no sweep, no exec
+#   rfx auth login       # fresh device-code sign-in in the private Codex home
+#   rfx auth status      # check private Codex sign-in; no MCP token required
+#   rfx updates          # show maintained automatic upgrade status
 #   rfx mint             # interactive device-token mint to revvault
 #   rfx smoke            # auth/MCP health (no secret print)
 #   rfx env              # print non-secret MCP URL + vault path (never the token)
@@ -26,42 +28,104 @@
 # Skip MCP load: REVEALUI_MCP_ENV_SKIP=1
 # Non-strict (launch even if token missing): REVEALUI_MCP_ENV_STRICT=0
 # Skip RevealUI MCP attach flags for codex: RFX_MCP_ATTACH_SKIP=1
-# Skip the .revealui pointer for checkouts without AGENTS.md: RFX_REVEALUI_POINTER_SKIP=1
-# Allow codex --worktree off a non-integration HEAD: RFG_WORKTREE_REF_SKIP=1
-# Force worktree base ref (rfx open): RFG_WORKTREE_REF=test
+# Worktree base is the trusted canonical policy PR base; CLI worktree overrides are refused.
 # Dry run: RFX_DRY_RUN=1 (same as --dry-run)
 
 set -euo pipefail
 
-# Resolve through the ~/.local/bin/rfx symlink so the lib lookup below finds the
-# real tree (revkit/shell/lib in the source tree, <prefix>/lib/revkit when installed).
+# Enter the kernel principal boundary before fleet libraries, Git synchronization,
+# operator binary resolution or any vault lookup. No environment bypass.
+_revealfleet_self="$(readlink -f "${BASH_SOURCE[0]}")"
+_revealfleet_here="$(dirname "$_revealfleet_self")"
+_revealfleet_runtime=""
+for _revealfleet_candidate in \
+  "$_revealfleet_here/../lib/agent-runtime.py" \
+  "$(dirname "$_revealfleet_here")/lib/revkit/agent-runtime.py"
+do
+  if [ -f "$_revealfleet_candidate" ]; then
+    _revealfleet_runtime="$_revealfleet_candidate"
+    break
+  fi
+done
+if [ -z "$_revealfleet_runtime" ]; then
+  echo "revealfleet_agent_runtime_denied: maintained bootstrap policy required" >&2
+  exit 1
+fi
+_rfx_preverify_digest="$(/usr/bin/python3 -I -c 'import json; print(json.load(open("/etc/revealfleet/agents/runtime.json"))["policy"]["sourceSha256"])')" || {
+  echo "revealfleet_agent_runtime_denied: active manifest unavailable" >&2
+  exit 1
+}
+if [[ ! "$_rfx_preverify_digest" =~ ^[a-f0-9]{64}$ ]]; then
+  echo "revealfleet_agent_runtime_denied: invalid active generation" >&2
+  exit 1
+fi
+if ! /usr/bin/python3 -I "$_revealfleet_runtime" verify codex "$_revealfleet_self" >/dev/null 2>&1; then
+  # Replace this operator process; a child exit code cannot authorize resuming
+  # the original operator shell or loading its credentials.
+  exec /usr/bin/python3 -I "$_revealfleet_runtime" guard codex "$_revealfleet_self" "$@"
+fi
+
+# Resolve the accepted launcher artifact for its matched immutable libraries.
 _rfx_self="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 RFX_HERE="$(cd "$(dirname "$_rfx_self")" 2>/dev/null && pwd)"
 
 die() { echo "rfx: $*" >&2; exit 1; }
 
-# Same lookup order as rfg: source tree, matched install prefix, REVEALUI_ROOT.
-_rfx_source_lib() {
-  local name="$1" f
-  for f in \
-    "$RFX_HERE/../lib/$name" \
-    "$(dirname "$RFX_HERE")/lib/revkit/$name" \
-    "${REVEALUI_ROOT:+$REVEALUI_ROOT/shell/lib/$name}"
-  do
-    if [ -n "$f" ] && [ -f "$f" ]; then
-      # shellcheck disable=SC1090
-      . "$f"
-      return 0
-    fi
-  done
-  return 1
+# The accepted /usr/local/bin launcher is a copied artifact, not necessarily a
+# path inside agent-runtime/<digest>. Native verify above checked its custody;
+# bind its exact bytes and the matched broker to one active source generation.
+readonly RFX_RUNTIME_MANIFEST=/etc/revealfleet/agents/runtime.json
+readonly RFX_RUNTIME_STORE=/usr/local/lib/revkit/agent-runtime
+_rfx_pin_runtime() {
+  /usr/bin/python3 -I - "$RFX_RUNTIME_MANIFEST" "$_revealfleet_self" "$_revealfleet_runtime" <<'PY'
+import hashlib, json, re, sys
+manifest, launcher, broker = sys.argv[1:]
+data = json.load(open(manifest, encoding='utf8'))
+digest = data['policy']['sourceSha256']
+if not re.fullmatch('[a-f0-9]{64}', digest):
+    raise ValueError('invalid active source digest')
+for key, path in [('shell/bin/rfx.sh', launcher), ('shell/lib/agent-runtime.py', broker)]:
+    expected = data['files'][key]
+    actual = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+    if actual != expected:
+        raise ValueError('accepted launcher/runtime differs from active generation')
+print(digest)
+PY
+}
+RFX_SOURCE_DIGEST="$(_rfx_pin_runtime)" || die "accepted launcher/runtime generation changed"
+[ "$RFX_SOURCE_DIGEST" = "$_rfx_preverify_digest" ] || die "active generation changed during native verify"
+readonly RFX_SOURCE_DIGEST
+
+_rfx_assert_generation() {
+  /usr/bin/python3 -I - "$RFX_RUNTIME_MANIFEST" "$RFX_SOURCE_DIGEST" <<'PY' || die "active runtime generation changed; retry reviewed launch"
+import json, sys
+manifest, pinned = sys.argv[1:]
+if json.load(open(manifest, encoding='utf8'))['policy']['sourceSha256'] != pinned:
+    raise ValueError('active runtime generation changed')
+PY
 }
 
-_rfx_source_lib fleet-root.sh || rfg_resolve_fleet_root() {
-  if [ -n "${REVEALFLEET_ROOT:-}" ]; then printf '%s\n' "$REVEALFLEET_ROOT"; return 0; fi
-  return 1
+# Managed libraries come from the same immutable runtime generation as the
+# accepted launcher. A mutable source-tree or unversioned sibling cannot win.
+_rfx_source_lib() {
+  local f="$RFX_RUNTIME_STORE/$RFX_SOURCE_DIGEST/shell/lib/$1"
+  [ -f "$f" ] || return 1
+  # shellcheck disable=SC1090
+  . "$f"
 }
-FLEET_ROOT="$(rfg_resolve_fleet_root)" || true
+
+_rfx_source_lib fleet-root.sh || {
+  printf '%s\n' 'revealfleet: fleet-root.sh is missing or invalid' >&2
+  exit 78
+}
+FLEET_ROOT="$(rfg_resolve_fleet_root)" || {
+  _revealfleet_root_status=$?
+  [ "$_revealfleet_root_status" -eq 1 ] || exit "$_revealfleet_root_status"
+}
+__rv_planning_root >/dev/null || {
+  _revealfleet_root_status=$?
+  [ "$_revealfleet_root_status" -eq 1 ] || exit "$_revealfleet_root_status"
+}
 
 case "$(uname -s 2>/dev/null)" in
   Linux | Darwin) : ;;
@@ -87,20 +151,48 @@ _rfx_mode_report() {
 # GAP-496 style launch stamp, one jsonl row per exec. Never the MCP token.
 _rfx_stamp_launch() {
   local dir="${XDG_DATA_HOME:-$HOME/.local/share}/revealui/usage"
-  mkdir -p "$dir" || return 0
-  python3 - "$dir/launches.jsonl" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PWD" "${1:-codex}" <<'PY' || true
-import json, sys
-path, ts, cwd, binp = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-row = {"ts": ts, "launcher": "rfx", "cwd": cwd, "agent": "codex", "bin": binp}
-with open(path, "a", encoding="utf-8") as fh:
-    fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+  mkdir -p "$dir" || die "launch intent receipt directory unavailable"
+  /usr/bin/python3 -I -B - "$dir/launches.jsonl" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PWD" "${1:-codex}" "$_revealfleet_runtime" "$RFX_NATIVE_CONTEXT_SELECTOR" "$RFX_NATIVE_PAYLOAD_SHA" "$RFX_SOURCE_DIGEST" <<'PY'
+import hashlib, json, os, re, stat, subprocess, sys
+path, ts, cwd, binary, broker, selector, expected, generation = sys.argv[1:]
+if not all(re.fullmatch('[a-f0-9]{64}', x) for x in (selector, expected, generation)):
+    raise ValueError('launch intent pins differ')
+result = subprocess.run(['/usr/bin/python3', '-I', '-B', broker, 'instruction-context-consume', selector],
+                        capture_output=True, timeout=30)
+if result.returncode or hashlib.sha256(result.stdout).hexdigest() != expected:
+    raise ValueError('instruction context changed before launch')
+row = {'ts': ts, 'launcher': 'rfx', 'cwd': cwd, 'agent': 'codex', 'bin': binary,
+       'status': 'managed-exec-intent', 'instructionContextSha256': selector,
+       'instructionPayloadSha256': expected, 'runtimeSourceSha256': generation,
+       'actualSessionDeliveryObserved': False}
+data = (json.dumps(row, separators=(',', ':')) + '\n').encode()
+fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+try:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1 or info.st_mode & 0o022:
+        raise ValueError('launch intent file differs')
+    offset = 0
+    while offset < len(data):
+        written = os.write(fd, data[offset:])
+        if written <= 0:
+            raise OSError('launch intent write failed')
+        offset += written
+    os.fsync(fd)
+finally:
+    os.close(fd)
 PY
 }
 
 # Fast-forward idle local integration refs (test/main). Never switches branches.
 _sync_integration() {
   local repo="${1:-}"
-  local script="$FLEET_ROOT/.jv/scripts/fleet-sync-integration.js"
+  local planning script status
+  planning="$(__rv_planning_root)" || {
+    status=$?
+    [ "$status" -eq 1 ] && return 0
+    return "$status"
+  }
+  script="$planning/scripts/fleet-sync-integration.js"
   [ -f "$script" ] || return 0
   if [ -n "$repo" ]; then
     node "$script" --auto "$repo" >/dev/null || true
@@ -129,12 +221,7 @@ load_mcp_strict() {
 }
 
 resolve_codex() {
-  if command -v codex >/dev/null 2>&1; then command -v codex; return 0; fi
-  local c
-  for c in "$HOME/.local/bin/codex" "${CODEX_HOME:-$HOME/.codex}/packages/standalone/current/bin/codex"; do
-    [ -x "$c" ] && { echo "$c"; return 0; }
-  done
-  return 1
+  printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
 # Integration base for new worktrees: origin/test when present, else origin/main.
@@ -183,40 +270,28 @@ _rfx_guard_codex_worktree() {
   fi
 }
 
-# Audit-storm preflight. The fleet copy in .jv/scripts is tried first because it
-# carries the agent-ancestor guard; the installed copy can lag until the owner
-# reinstalls it under /usr/local/lib/revkit.
-_rfx_storm_preflight() {
-  local f
-  for f in \
-    "${FLEET_ROOT:+$FLEET_ROOT/.jv/scripts/rfg-storm-preflight.sh}" \
-    "$RFX_HERE/../lib/revkit/rfg-storm-preflight.sh" \
-    "$RFX_HERE/../lib/rfg-storm-preflight.sh" \
-    /usr/local/lib/revkit/rfg-storm-preflight.sh
-  do
-    if [ -n "$f" ] && [ -x "$f" ]; then
-      if [ "$RFX_DRY_RUN" = 1 ]; then
-        echo "storm preflight: would run $f"
-      else
-        "$f" || true
-      fi
-      return 0
-    fi
-  done
-  [ "$RFX_DRY_RUN" = 1 ] && echo "storm preflight: none found"
-  return 0
-}
-
 _toml_str() {
-  local s="$1"
-  s="${s//\\/\\\\}"
-  s="${s//\"/\\\"}"
-  printf '"%s"' "$s"
+  # JSON string escapes are valid TOML basic-string escapes, including newline.
+  /usr/bin/python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1], ensure_ascii=False).replace(chr(127), chr(92)+"u007f"), end="")' "$1"
 }
-
 # Extra codex argv built by rfx. Placed before the pass-through args so a user
 # -c of the same key comes later on the command line.
 RFX_CODEX_PRE=()
+
+# This selector was set by native enter after completed admission verification.
+# The current broker revalidates root custody, active source, cwd, UID and the
+# exact root-reviewed policy payload. An agent-set selector cannot grant access.
+# Bash strips trailing newlines from command substitution. Append a sentinel
+# only after successful broker output, then remove that one sentinel.
+_rfx_native_context="$(
+  /usr/bin/python3 -I "$_revealfleet_runtime" instruction-context-consume "${REVEALFLEET_LAUNCH_CONTEXT:?native instruction context required}" || exit
+  printf '\001'
+)" || die "native instruction context unavailable"
+_rfx_native_context="${_rfx_native_context%$'\001'}"
+readonly RFX_NATIVE_CONTEXT_SELECTOR="$REVEALFLEET_LAUNCH_CONTEXT"
+RFX_NATIVE_PAYLOAD_SHA="$(/usr/bin/printf '%s' "$_rfx_native_context" | /usr/bin/sha256sum | /usr/bin/cut -d ' ' -f 1)" || die "instruction payload digest unavailable"
+readonly RFX_NATIVE_PAYLOAD_SHA
+RFX_CODEX_PRE+=(-c "developer_instructions=$(_toml_str "$_rfx_native_context")")
 
 # RevealUI MCP attach. rfg exports REVEALUI_MCP_TOKEN/URL and the product's
 # committed .grok/config.toml references them. Codex has no project config in
@@ -258,31 +333,132 @@ _rfx_has_agents_md() {
   return 1
 }
 
-# .revealui-first: products ship AGENTS.md as an adapter orientation generated
-# from .revealui. When a checkout has .revealui/manager.json but no AGENTS.md,
-# rfx points Codex at .revealui through developer_instructions instead of
-# writing a vendor file. rfg's equivalent is the grok-home pointer stub.
-_rfx_revealui_pointer() {
-  local root="$1" top text adapter=""
-  [ "${RFX_REVEALUI_POINTER_SKIP:-0}" = 1 ] && return 0
-  [ -d "$root" ] || return 0
-  top="$(git -C "$root" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$root")"
-  [ -f "$top/.revealui/manager.json" ] || return 0
-  _rfx_has_agents_md "$root" && return 0
-  [ -f "$top/.revealui/adapters/codex.md" ] && adapter=".revealui/adapters/codex.md, then "
-  text="RevealFleet rfx: this checkout has no AGENTS.md. Project policy lives in .revealui/ at $top. Read ${adapter}.revealui/manager.json (tracker.path, contentRoot; default .revealui/content/). Edit .revealui sources, never vendor copies. Secrets via revvault; product I/O via RevealUI MCP."
-  RFX_CODEX_PRE+=(-c "developer_instructions=$(_toml_str "$text")")
+# Always supply the reviewed operational payload, regardless of AGENTS presence.
+# Matched, reviewed policy helper. No home-policy copy or PR-head execution.
+_rfx_policy() {
+  local helper
+  _rfx_assert_generation
+  helper="$RFX_RUNTIME_STORE/$RFX_SOURCE_DIGEST/shell/lib/codex-project-policy.py"
+  [ -f "$helper" ] || die "required Codex policy adapter missing; use reviewed runtime update"
+  /usr/bin/python3 -I "$helper" "$@"
+}
+
+_rfx_policy_context() {
+  local result
+  result="$(_rfx_policy context "$FLEET_ROOT" "$1")" || die "trusted target/policy unresolved (read-only shell inspection remains available)"
+  RFX_POLICY_TARGET="$(/usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["target"])' <<<"$result")"
+  RFX_POLICY_TEXT="$(/usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin)["instructions"])' <<<"$result")"
+  RFX_POLICY_BASE="$(/usr/bin/python3 -I -c 'import json,sys; value=json.load(sys.stdin)["prBase"]; print("" if value is None else value)' <<<"$result")"
+}
+
+_rfx_revealui_pointer() { :; }
+# Only the CLI arguments before `--` can select a command or change launch
+# configuration. Keep this grammar narrow until a pinned Codex CLI is reviewed.
+# In particular, prompt words after `--` are never lifecycle commands.
+_rfx_policy_config() {
+  local setting="$1" key
+  [[ "$setting" == *=* ]] || die "Codex -c requires KEY=VALUE"
+  key="${setting%%=*}"
+  key="${key//[[:space:]]/}"
+  [[ "$key" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*(\.[a-zA-Z_][a-zA-Z0-9_-]*)*$ ]] || die "quoted or escaped configuration keys require separate review"
+  case "$key" in
+    *developer_instructions*|*model_instructions_file*|*project_doc*)
+      die "policy configuration override refused" ;;
+  esac
+}
+
+_rfx_resume_id() {
+  # Codex session IDs are UUIDs. Other selectors need separate review.
+  [[ "$1" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] ||
+    die "explicit UUID session ID required for resume"
+}
+
+# A CLI cwd/config override would invalidate the reviewed payload. Resume must
+# identify a session admitted for this target; --last/picker is ambiguous.
+_rfx_policy_argv() {
+  local target="$1" arg command=start resume_id="" setting prompt_seen=0
+  shift
+  while [ "$#" -gt 0 ]; do
+    arg="$1"
+    case "$arg" in
+      --)
+        shift
+        if [ "$command" = resume ] && [ -z "$resume_id" ]; then
+          [ "$#" -gt 0 ] || die "explicit reviewed resume ID required"
+          _rfx_resume_id "$1"
+          resume_id="$1"
+        fi
+        break ;;
+      -C|--cd|--cd=*|-C?*|--worktree|--worktree=*)
+        die "target overrides require a new reviewed rfx target/worktree launch" ;;
+      -c|--config)
+        [ "$#" -ge 2 ] || die "Codex -c requires KEY=VALUE"
+        _rfx_policy_config "$2"
+        shift 2 ;;
+      -c?*|--config=*)
+        setting="${arg#-c}"
+        [ "${arg#--config=}" = "$arg" ] || setting="${arg#--config=}"
+        _rfx_policy_config "$setting"
+        shift ;;
+      -m|--model|-p|--profile|-s|--sandbox|-a|--ask-for-approval|--approval-policy|-i|--image)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || die "Codex option $arg requires a value"
+        shift 2 ;;
+      --model=*|--profile=*|--sandbox=*|--ask-for-approval=*|--approval-policy=*|--image=*)
+        shift ;;
+      --search|--full-auto|--no-alt-screen|--oss|--help|-h|--version|-V)
+        shift ;;
+      --last|--all)
+        die "resume picker requires an explicit target-bound session ID" ;;
+      -* )
+        die "unsupported Codex option before prompt: $arg" ;;
+      resume)
+        if [ "$command" = start ] && [ "$prompt_seen" = 0 ]; then
+          command=resume
+        elif [ "$command" = resume ] && [ -z "$resume_id" ]; then
+          die "explicit UUID session ID required for resume"
+        fi
+        shift ;;
+      fork)
+        if [ "$command" = start ] && [ "$prompt_seen" = 0 ]; then
+          die "fork requires a separately reviewed session-target admission path"
+        fi
+        if [ "$command" = resume ] && [ -z "$resume_id" ]; then
+          die "explicit UUID session ID required for resume"
+        fi
+        shift ;;
+      agents|exec|e|review|login|logout|mcp|mcp-server|plugin|app-server|remote-control|completion|update|doctor|sandbox|debug|apply|a|queue|archive|delete|migrate-rollouts|migrate-nfs-db|unarchive|cloud|exec-server|features|help)
+        if [ "$command" = start ] && [ "$prompt_seen" = 0 ]; then
+          die "Codex subcommand requires a separately reviewed launch path: $arg"
+        fi
+        if [ "$command" = resume ] && [ -z "$resume_id" ]; then
+          die "explicit UUID session ID required for resume"
+        fi
+        shift ;;
+      *)
+        if [ "$command" = resume ] && [ -z "$resume_id" ]; then
+          _rfx_resume_id "$arg"
+          resume_id="$arg"
+        else
+          prompt_seen=1
+        fi
+        shift ;;
+    esac
+  done
+  if [ "$command" = resume ]; then
+    [ -n "$resume_id" ] || die "explicit reviewed resume ID required"
+    _rfx_policy resume "$FLEET_ROOT" "$target" "$resume_id" >/dev/null || die "resume target admission required"
+  fi
 }
 
 # Skipped from rfg on purpose:
 # - grok-attach constitution stub: the Codex home equivalent is
-#   ~/.codex/AGENTS.md, which already holds owner content; rfx does not overwrite it.
+#   rfx does not create or overwrite ~/.codex/AGENTS.md.
 # - grok hooks + token-budget sync: .revealui/adapters/codex.md declares no Codex
 #   lifecycle-hook integration, and there is no Codex token-budget adapter.
 # - [compat.claude] rules = false: Codex does not read CLAUDE.md unless
 #   project_doc_fallback_filenames names it, so nothing to disable.
 # - usage-delta: GAP-496 compares rfg against bare grok only.
-# - SessionStart auto-continue: none. Use `rfx -- resume --last` explicitly.
+# - Resume uses an explicit reviewed target-bound session ID; no --last/picker.
 
 _rfx_print_plan() {
   local target="$1" bin="$2"
@@ -292,7 +468,7 @@ _rfx_print_plan() {
   echo "target: $target"
   echo "mode: $(_rfx_mode_report)"
   echo "codex: $bin ($("$bin" --version 2>/dev/null || echo 'version unknown'))"
-  _rfx_storm_preflight
+  echo "storm sweep: root timer (revealfleet-audit-storm-sweep@<operator>.timer), not this launcher"
   if [ "${REVEALUI_MCP_ENV_SKIP:-0}" = 1 ]; then
     echo "mcp: skipped (REVEALUI_MCP_ENV_SKIP=1)"
   elif [ -n "${REVEALUI_MCP_TOKEN:-}" ]; then
@@ -322,8 +498,7 @@ _resolve_helper() {
   for c in \
     "$RFX_HERE/$name" \
     "/usr/local/bin/$name" \
-    "$HOME/.local/bin/$name" \
-    "${REVEALUI_ROOT:+$REVEALUI_ROOT/shell/bin/$name}"
+    "$HOME/.local/bin/$name"
   do
     [ -n "$c" ] && [ -x "$c" ] && { echo "$c"; return 0; }
   done
@@ -336,12 +511,37 @@ _rfx_help() {
 
 cmd="${1:-}"
 case "$cmd" in
-  mint | smoke | env | help | --help | -h) ;;
+  auth | updates | mint | smoke | env | help | --help | -h) ;;
   *)
     [ -n "${FLEET_ROOT:-}" ] || die "fleet root not found (set REVEALFLEET_ROOT or re-run bootstrap)"
     ;;
 esac
 case "$cmd" in
+  updates)
+    [ "$#" -eq 1 ] || die "usage: rfx updates"
+    exec /usr/bin/python3 -I "$_revealfleet_runtime" updates-status
+    ;;
+  auth)
+    # Authentication is vendor bootstrap, not an MCP-backed coding session.
+    # The principal guard above still binds the executable and private home.
+    shift
+    [ "$#" -le 1 ] || die "usage: rfx auth login|status"
+    auth_action="${1:-status}"
+    case "$auth_action" in
+      login) auth_args=(login --device-auth) ;;
+      status) auth_args=(login status) ;;
+      *) die "usage: rfx auth login|status" ;;
+    esac
+    codex_bin="$(resolve_codex)"
+    if [ "$RFX_DRY_RUN" = 1 ]; then
+      echo "rfx auth dry-run (private identity; no sign-in or vault lookup)"
+      printf 'exec:'
+      printf ' %q' "$codex_bin" "${auth_args[@]}"
+      printf '\n'
+      exit 0
+    fi
+    exec "$codex_bin" "${auth_args[@]}"
+    ;;
   mint)
     shift || true
     helper="$(_resolve_helper revealui-mcp-mint.sh)" || die "revealui-mcp-mint.sh not installed (re-run revkit bootstrap)"
@@ -368,6 +568,8 @@ case "$cmd" in
     _rfx_source_lib worktree-env.sh || die "worktree-env.sh not found (re-run revkit bootstrap)"
     path="${1:-$PWD}"
     label="${2:-}"
+    # Verify effective target/context before bootstrapping an existing or new tree.
+    _rfx_policy_context "$path"
     envf="$(rfg_write_worktree_env "$path" "$label")"
     echo "rfx: wrote $envf"
     set -a
@@ -454,11 +656,18 @@ case "$cmd" in
     case "$open_label" in
       . | .. | */* | -*) die "label must be a single path segment (got '$open_label')" ;;
     esac
-    source_repo="$FLEET_ROOT/$open_repo"
+    _rfx_policy_context "$open_repo"
+    source_repo="$RFX_POLICY_TARGET"
     [ -d "$source_repo" ] || die "no such fleet repo: $open_repo"
     wt_root="$(rfg_wt_root)"
     wt_path="$wt_root/$open_label"
-    ref="$(_resolve_integration_ref "$source_repo")"
+    ref="$RFX_POLICY_BASE"
+    [ -n "$ref" ] || die "reviewed policy supplies no worktree base"
+    branch="feat/$open_label"
+
+    _rfx_policy_argv "$source_repo" ${open_extra[@]+"${open_extra[@]}"}
+    # Worktree destination must be admitted before any ref is created.
+    _rfx_policy worktree "$FLEET_ROOT" "$source_repo" "$wt_path" "$branch" >/dev/null || die "worktree target admission required"
 
     if [ "$RFX_DRY_RUN" = 1 ]; then
       codex_bin="$(resolve_codex)" || die "codex not found on PATH or in ~/.local/bin / ~/.codex/packages"
@@ -486,15 +695,14 @@ case "$cmd" in
       if ! git -C "$source_repo" rev-parse --verify --quiet "$base" >/dev/null 2>&1; then
         base="$ref"
       fi
-      branch="feat/${open_label}"
-      if git -C "$source_repo" show-ref --verify --quiet "refs/heads/$branch"; then
-        git -C "$source_repo" worktree add "$wt_path" "$branch"
-      else
-        git -C "$source_repo" worktree add -b "$branch" "$wt_path" "$base"
-      fi
+      # Fetch can change known remote refs; revalidate immediately before mutation.
+      _rfx_policy worktree "$FLEET_ROOT" "$source_repo" "$wt_path" "$branch" >/dev/null || die "worktree policy changed after fetch"
+      git -C "$source_repo" worktree add -b "$branch" "$wt_path" "$base"
       echo "rfx: created $wt_path ($branch from $base)" >&2
     fi
 
+    # Verify effective target/context before bootstrapping an existing or new tree.
+    _rfx_policy_context "$wt_path"
     envf="$(rfg_write_worktree_env "$wt_path" "$open_label")"
     echo "rfx: bootstrap $envf" >&2
 
@@ -511,7 +719,6 @@ case "$cmd" in
       exit 0
     fi
 
-    _rfx_storm_preflight
     codex_bin="$(resolve_codex)" || die "codex not found on PATH or in ~/.local/bin / ~/.codex/packages"
     load_mcp_strict || die "MCP env not ready (mint with: rfx mint)"
     cd "$wt_path"
@@ -521,6 +728,7 @@ case "$cmd" in
     # shellcheck disable=SC1090
     . "$envf"
     set +a
+    _rfx_assert_generation
     _rfx_stamp_launch "$codex_bin"
     exec "$codex_bin" ${RFX_CODEX_PRE[@]+"${RFX_CODEX_PRE[@]}"} ${open_extra[@]+"${open_extra[@]}"}
     ;;
@@ -538,30 +746,15 @@ elif [ -n "$repo" ]; then
   shift
 fi
 
-rfg_resolve_launch_target "$FLEET_ROOT" "${repo:-}" "$PWD" && rc=0 || rc=$?
-case "$rc" in
-  0)
-    target="$RFG_LAUNCH_TARGET"
-    if [ "${RFG_LAUNCH_KEEP_FLAGS:-0}" = 1 ]; then
-      set -- "$repo" "$@"
-    fi
-    ;;
-  2)
-    echo "rfx: name a fleet repo, e.g. 'rfx revealui'. Available:" >&2
-    list_repos >&2
-    exit 2
-    ;;
-  *)
-    if [ -n "${repo:-}" ]; then
-      case "$repo" in
-        -*) die "name a fleet repo before codex flags, or cd into the fleet root / a repo" ;;
-        .. | ../* | */.. | */../* | /* | */*) die "repo name must be a single fleet checkout (got '$repo')" ;;
-        *) die "no such fleet repo: '$repo' (under $FLEET_ROOT)" ;;
-      esac
-    fi
-    die "could not resolve launch target"
-    ;;
+# Resolve trusted target before the legacy directory-only mapping. Fleet root
+# requires a reviewed default; absent repos yield the supported admission path.
+case "${repo:-}" in
+  ""|.|./) policy_request="$PWD" ;;
+  -*) policy_request="$PWD"; set -- "$repo" "$@" ;;
+  *) policy_request="$repo" ;;
 esac
+_rfx_policy_context "$policy_request"
+target="$RFX_POLICY_TARGET"
 
 # `rfx <repo> -- <codex args>`: drop the separator so codex sees its own flags.
 if [ "${1:-}" = "--" ]; then
@@ -569,6 +762,7 @@ if [ "${1:-}" = "--" ]; then
 fi
 
 codex_bin="$(resolve_codex)" || die "codex not found on PATH or in ~/.local/bin / ~/.codex/packages"
+_rfx_policy_argv "$target" "$@"
 _rfx_guard_codex_worktree "$target" "$@"
 
 if [ "$RFX_DRY_RUN" = 1 ]; then
@@ -579,12 +773,12 @@ if [ "$RFX_DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-_rfx_storm_preflight
 _sync_integration "$target"
 load_mcp_strict || die "MCP env not ready (mint with: rfx mint)"
 
 cd "$target"
 _rfx_mcp_args
 _rfx_revealui_pointer "$target"
+_rfx_assert_generation
 _rfx_stamp_launch "$codex_bin"
 exec "$codex_bin" ${RFX_CODEX_PRE[@]+"${RFX_CODEX_PRE[@]}"} "$@"

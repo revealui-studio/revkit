@@ -16,18 +16,13 @@
 
 # Default fleet worktree parent: <resolved fleet root>/.wt
 _fr="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/fleet-root.sh"
+[ -f "$_fr" ] || { printf '%s\n' 'revealfleet: fleet-root.sh is missing' >&2; return 78; }
 # shellcheck disable=SC1090
-[ -f "$_fr" ] && . "$_fr"
-if [ -n "${RFG_WT_ROOT:-}" ] && type rfg_reject_banned_fleet_path >/dev/null 2>&1; then
-  rfg_reject_banned_fleet_path "$RFG_WT_ROOT" "RFG_WT_ROOT"
-fi
-if [ -z "${RFG_WT_ROOT:-}" ]; then
-  if type rfg_wt_root >/dev/null 2>&1; then
-    RFG_WT_ROOT="$(rfg_wt_root)"
-  else
-    RFG_WT_ROOT="${HOME}/revealfleet/.wt"
-  fi
-fi
+. "$_fr" || return $?
+# Public variable consumed by the sourcing launcher, not inside this module.
+# shellcheck disable=SC2034
+RFG_WT_ROOT="$(rfg_wt_root)" || return $?
+unset _fr
 REVEALUI_CLAIMS_DIR="${REVEALUI_CLAIMS_DIR:-$HOME/.local/share/revealui/claims}"
 REVEALUI_WT_ENV_DIR="${REVEALUI_WT_ENV_DIR:-$HOME/.local/share/revealui/worktree-env}"
 
