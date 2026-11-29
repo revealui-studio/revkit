@@ -346,126 +346,43 @@ else
   fail "preflight: rc=$pre_rc err=$pre_err"
 fi
 
-echo "--- rfg launch and open ---"
-TMP="$(mktemp -d)"
-mkdir -p "$TMP/bin" "$TMP/fleet/revealui" "$TMP/grok-home"
-cat >"$TMP/bin/grok" <<'EOF'
-#!/usr/bin/env bash
-printf 'GROK_STUB cwd=%s args=%s\n' "$(pwd)" "$*"
-exit 0
-EOF
-chmod +x "$TMP/bin/grok"
-export PATH="$TMP/bin:/usr/bin:/bin"
-export REVEALFLEET_ROOT="$TMP/fleet"
-export REVEALUI_MCP_ENV_SKIP=1
-
-open_bad="$(bash "$RFG" open '../outside' storm-open --no-agent 2>&1)" && open_bad_rc=0 || open_bad_rc=$?
-if [ "$open_bad_rc" -ne 0 ] && [[ "$open_bad" == *"single fleet checkout"* ]]; then
-  pass "rfg open rejects a repo path that leaves the fleet root"
-else
-  fail "rfg open repo traversal: rc=$open_bad_rc out=$open_bad"
-fi
-open_bad="$(bash "$RFG" open revealui '../outside' --no-agent 2>&1)" && open_bad_rc=0 || open_bad_rc=$?
-if [ "$open_bad_rc" -ne 0 ] && [[ "$open_bad" == *"single path segment"* ]]; then
-  pass "rfg open rejects a label that leaves the worktree root"
-else
-  fail "rfg open label traversal: rc=$open_bad_rc out=$open_bad"
-fi
-export RFG_GROK_ATTACH_SKIP=1
-export GROK_HOME="$TMP/grok-home"
-export GIT_AUTHOR_NAME='audit-storm-test'
-export GIT_AUTHOR_EMAIL='audit-storm-test@example.com'
-export GIT_COMMITTER_NAME='audit-storm-test'
-export GIT_COMMITTER_EMAIL='audit-storm-test@example.com'
-unset RFG_STORM_PREFLIGHT_SKIP || true
-
-cd "$TMP/fleet"
-launch_out="$(bash "$RFG" 2>"$TMP/launch.err")" && launch_rc=0 || launch_rc=$?
-launch_err="$(cat "$TMP/launch.err")"
-if [ "$launch_rc" -eq 0 ] && [[ "$launch_out" == *"GROK_STUB cwd="* ]] \
-  && [[ "$launch_err" == *"kill-audit-storms: none (min_age=120s protected=0)"* ]]; then
-  pass "rfg launch runs preflight then execs grok"
-else
-  fail "rfg launch: rc=$launch_rc out=$launch_out err=$launch_err"
-fi
-
-cd "$TMP/fleet"
-skip_launch="$(RFG_STORM_PREFLIGHT_SKIP=1 bash "$RFG" 2>"$TMP/skip.err")" && skip_lrc=0 || skip_lrc=$?
-skip_lerr="$(cat "$TMP/skip.err")"
-if [ "$skip_lrc" -eq 0 ] && [[ "$skip_launch" == *"GROK_STUB cwd="* ]] \
-  && [[ "$skip_lerr" != *"kill-audit-storms"* ]]; then
-  pass "RFG_STORM_PREFLIGHT_SKIP=1 still launches grok"
-else
-  fail "rfg skip launch: rc=$skip_lrc out=$skip_launch err=$skip_lerr"
-fi
-
-git -C "$TMP/fleet/revealui" init -q
-git -C "$TMP/fleet/revealui" checkout -q -b test
-git -C "$TMP/fleet/revealui" commit -q --allow-empty -m init
-export RFG_WT_ROOT="$TMP/wt"
-
-cd "$TMP/fleet"
-open_out="$(bash "$RFG" open revealui storm-open --no-agent 2>"$TMP/open.err")" && open_rc=0 || open_rc=$?
-open_err="$(cat "$TMP/open.err")"
-if [ "$open_rc" -eq 0 ] && [[ "$open_out" == *"$TMP/wt/storm-open"* ]] \
-  && [[ "$open_out" != *"kill-audit-storms"* ]] \
-  && [[ "$open_err" == *"kill-audit-storms: none"* ]] \
-  && [ -d "$TMP/wt/storm-open" ]; then
-  pass "rfg open --no-agent runs preflight and keeps storm output off stdout"
-else
-  fail "rfg open --no-agent: rc=$open_rc out=$open_out err=$open_err"
-fi
-
-cd "$TMP/fleet"
-open_g_out="$(bash "$RFG" open revealui storm-open-grok 2>"$TMP/open-grok.err")" && open_g_rc=0 || open_g_rc=$?
-open_g_err="$(cat "$TMP/open-grok.err")"
-if [ "$open_g_rc" -eq 0 ] && [[ "$open_g_out" == *"GROK_STUB cwd="*"storm-open-grok"* ]] \
-  && [[ "$open_g_err" == *"kill-audit-storms: none"* ]]; then
-  pass "rfg open runs preflight before grok"
-else
-  fail "rfg open grok: rc=$open_g_rc out=$open_g_out err=$open_g_err"
-fi
+echo "--- rfg launch and open: checkout launcher is refused at the boundary ---"
+# Storm cleanup moved out of the launcher into the root sweeper timer. A
+# checkout rfg must stop at the principal boundary before any storm script,
+# Git sync, vault lookup or vendor binary, for launch and for open.
+. "$ROOT/tests/lib/launcher-denial.sh"
+launcher_denial_setup
+assert_launcher_denied "rfg launch" "$RFG"
+assert_launcher_denied "rfg open --no-agent" "$RFG" open revealui storm-open --no-agent
+assert_launcher_denied "rfg open grok" "$RFG" open revealui storm-open-grok
+assert_launcher_denied "rfg open repo traversal" "$RFG" open '../outside' storm-open --no-agent
+assert_launcher_denied "rfg open label traversal" "$RFG" open revealui '../outside' --no-agent
+launcher_denial_cleanup
 
 echo "--- static wiring ---"
-if bash "$RFG" help | grep -q 'RFG_STORM_PREFLIGHT_SKIP=1' \
-  && bash "$RFG" help | grep -q 'RFG_STORM_MIN_AGE_SEC' \
-  && bash "$RFG" help | grep -q 'AUDIT_STORM_MIN_AGE_SEC'; then
-  pass "rfg help documents skip and min-age overrides"
+if grep -nE 'rfg-storm-preflight|kill-audit-storms|_rfg_storm_preflight' "$RFG" >/dev/null; then
+  fail "rfg still runs or names a storm script"
 else
-  fail "rfg help missing storm env vars"
+  pass "rfg runs no storm script on launch or open"
+fi
+if grep -q 'root sweeper timer' "$RFG"; then
+  pass "rfg header points storm cleanup at the root sweeper timer"
+else
+  fail "rfg header does not name the root sweeper timer"
+fi
+if [ -f "$ROOT/shell/config/systemd/revealfleet-audit-storm-sweep@.timer" ] \
+  && [ -f "$ROOT/shell/config/systemd/revealfleet-audit-storm-sweep@.service" ]; then
+  pass "root sweeper timer and service units ship in shell/config/systemd"
+else
+  fail "root sweeper timer or service unit missing"
 fi
 
-if awk '
-  /^repo="\$\{1:-\}\"/ { inmain=1 }
-  inmain && $0 ~ /^_rfg_storm_preflight$/ { if (!pf) pf=NR }
-  inmain && /_sync_integration "\$target"/ { if (!sy) sy=NR }
-  inmain && /^load_mcp_strict / { if (!mcp) mcp=NR }
-  inmain && /exec "\$grok_bin"/ { if (!ex) ex=NR }
-  END { exit !(pf && sy && mcp && ex && pf < sy && pf < mcp && pf < ex) }
-' "$RFG"; then
-  pass "main launch calls preflight before sync, MCP, and grok"
+if [ -f "$ROOT/shell/bin/kill-audit-storms.sh" ] \
+  && grep -F 'for script in "$SCRIPT_DIR/shell/bin/"*.sh; do' "$BOOT" >/dev/null \
+  && ! grep -F 'HELPERS_DIR/kill-audit-storms"' "$BOOT" >/dev/null; then
+  pass "bootstrap installs kill-audit-storms.sh with the helpers and no unsuffixed wrapper"
 else
-  fail "main launch hook order is wrong"
-fi
-
-if awk '
-  /^  open\)/ { inopen=1; next }
-  inopen && /^  -h \| --help/ { inopen=0 }
-  inopen && $0 ~ /^    _rfg_storm_preflight$/ { if (!pf) pf=NR }
-  inopen && /_sync_integration/ { if (!sy) sy=NR }
-  inopen && /load_mcp_strict/ { if (!mcp) mcp=NR }
-  inopen && /exec "\$grok_bin"/ { if (!ex) ex=NR }
-  END { exit !(pf && sy && mcp && ex && pf < sy && pf < mcp && pf < ex) }
-' "$RFG"; then
-  pass "rfg open calls preflight before sync, MCP, and grok"
-else
-  fail "open hook order is wrong"
-fi
-
-if grep -q 'kill-audit-storms' "$BOOT" && grep -q 'HELPERS_DIR/kill-audit-storms' "$BOOT"; then
-  pass "bootstrap installs unsuffixed kill-audit-storms"
-else
-  fail "bootstrap missing kill-audit-storms wrapper install"
+  fail "bootstrap kill-audit-storms install does not match the helper contract"
 fi
 
 if grep -F 'shell/lib/"*.sh' "$BOOT" >/dev/null; then
@@ -491,11 +408,17 @@ else
   fail "sweeper missing the agent-ancestor guard"
 fi
 
-if grep -q 'RFG_STORM_PREFLIGHT_SKIP' "$DOCS" && grep -q 'RFG_STORM_MIN_AGE_SEC' "$DOCS" \
-  && grep -q 'AUDIT_STORM_MIN_AGE_SEC' "$DOCS" && grep -q 'kill-audit-storms' "$DOCS"; then
-  pass "rfg-launcher.md documents the preflight"
+if grep -q 'revealfleet-audit-storm-sweep@' "$DOCS" && grep -q 'RFG_STORM_MIN_AGE_SEC' "$DOCS" \
+  && grep -q 'AUDIT_STORM_MIN_AGE_SEC' "$DOCS" && grep -q 'kill-audit-storms.sh' "$DOCS" \
+  && grep -q 'does not run inside `rfg`' "$DOCS"; then
+  pass "rfg-launcher.md documents the root sweeper timer and manual sweep"
 else
-  fail "rfg-launcher.md missing storm docs"
+  fail "rfg-launcher.md missing root sweeper docs"
+fi
+if grep -nE '`kill-audit-storms`|PATH wrapper `kill-audit-storms`' "$DOCS" >/dev/null; then
+  fail "rfg-launcher.md still names an unsuffixed kill-audit-storms wrapper"
+else
+  pass "rfg-launcher.md names only the installed kill-audit-storms.sh"
 fi
 
 # Quote-split so this test does not itself contain the account token.

@@ -223,24 +223,37 @@ export REVEALFLEET_ROOT="$TMP/via-legacy"
 expect_banned "symlink to legacy fleet root dies" rfg_resolve_fleet_root
 unset REVEALFLEET_ROOT
 
+# The resolver no longer kills its caller. A swallowed call must yield no
+# path and status 78, and no launcher or library caller may discard that status.
 rc=0
 out="$(
   REVEALFLEET_ROOT="$HOME/revfleet" bash --noprofile --norc -c '
     set -euo pipefail
     # shellcheck disable=SC1090
     . "$1"
-    got="$(rfg_resolve_fleet_root)" || true
-    printf "SWALLOWED:%s\n" "$got"
+    st=0
+    got="$(rfg_resolve_fleet_root)" || st=$?
+    printf "SWALLOWED:%s:%s\n" "$st" "$got"
   ' bash "$ROOT/shell/lib/fleet-root.sh" 2>"$TMP/ban.err"
 )" || rc=$?
 err="$(cat "$TMP/ban.err" 2>/dev/null || true)"
-if [ "$rc" -eq 0 ] || printf '%s' "$out" | grep -q 'SWALLOWED'; then
-  fail "swallowed resolve must still die (rc=$rc out=$out err=$err)"
-else
+if [ "$rc" -eq 0 ] && [ "$out" = "SWALLOWED:78:" ]; then
   case "$err" in
-    *"REVEALFLEET_ROOT=~/revealfleet"*) pass "command substitution cannot swallow the ban" ;;
-    *) fail "swallow die missing hint (rc=$rc err=$err)" ;;
+    *"REVEALFLEET_ROOT=~/revealfleet"*) pass "swallowed resolve returns empty output with status 78" ;;
+    *) fail "swallowed resolve missing hint (err=$err)" ;;
   esac
+else
+  fail "swallowed resolve must return empty output with status 78 (rc=$rc out=$out)"
+fi
+resolver_ignored="$(
+  cd "$ROOT" && grep -rnE \
+    '(rfg_resolve_fleet_root|rfg_wt_root|rfg_infer_fleet_from_path|rfg_resolve_launch_target|__rv_planning_root|_rfg_absolute_root)[^|;&]*\|\|[[:space:]]*(true|:)([[:space:];)]|$)' \
+    bootstrap.sh shell scripts 2>/dev/null || true
+)"
+if [ -z "$resolver_ignored" ]; then
+  pass "no launcher or lib caller ignores a resolver failure"
+else
+  fail "resolver failure ignored by: $resolver_ignored"
 fi
 
 export REVEALFLEET_ROOT="$HOME/revealfleet"
@@ -314,8 +327,8 @@ fi
 
 planning_rc=0
 planning_got="$(REVEALFLEET_PLANNING=relative/path __rv_planning_root 2>/dev/null)" || planning_rc=$?
-if [ "$planning_rc" -eq 1 ] && [ -z "$planning_got" ]; then
-  pass "relative planning configuration is rejected"
+if [ "$planning_rc" -eq 78 ] && [ -z "$planning_got" ]; then
+  pass "relative planning configuration is rejected with status 78"
 else
   fail "relative planning configuration: rc=$planning_rc got=$planning_got"
 fi

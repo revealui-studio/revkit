@@ -477,13 +477,15 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+      - name: Native manager config for the bootstrap contract
+        run: printf '{}\n' > "$RUNNER_TEMP/native-config.json"
       - name: bootstrap.sh --dry-run (native OS detection)
-        run: bash bootstrap.sh --dry-run
+        run: bash bootstrap.sh --dry-run --config "$RUNNER_TEMP/native-config.json"
       - name: bootstrap.sh --dry-run (wsl code path via REVKIT_OS override)
         if: runner.os == 'Linux'
         env:
           REVKIT_OS: wsl
-        run: bash bootstrap.sh --dry-run
+        run: bash bootstrap.sh --dry-run --config "$RUNNER_TEMP/native-config.json"
 
   bootstrap-real-run:
     # Phase C exit proof: a REAL (non-dry-run) bootstrap on a disposable Linux
@@ -500,8 +502,10 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
+      - name: Native manager config for the bootstrap contract
+        run: printf '{}\n' > "$RUNNER_TEMP/native-config.json"
       - name: Run bootstrap.sh (real, non-dry-run)
-        run: bash bootstrap.sh
+        run: bash bootstrap.sh --config "$RUNNER_TEMP/native-config.json"
       - name: Assert it produced a working managed environment
         run: |
           set -uo pipefail   # NOT -e: accumulate all checks, fail at the end
@@ -512,12 +516,11 @@ jobs:
           grep -qF '# --- RevealUI environment mode ---' "$HOME/.bashrc"; assert "rc hook installed in ~/.bashrc" $?
           test -x /usr/local/bin/rfc.sh; assert "helper rfc.sh installed + executable" $?
           test -x /usr/local/bin/rfx.sh; assert "helper rfx.sh installed + executable" $?
-          test -L /usr/local/bin/rfx; assert "rfx symlink installed next to rfg.sh" $?
-          test "$(readlink /usr/local/bin/rfx)" = "rfx.sh"; assert "rfx symlink target is rfx.sh" $?
-          test -x /usr/local/bin/rfx; assert "rfx symlink is executable" $?
+          test ! -e /usr/local/bin/rfx; assert "no unsuffixed rfx link (shellrc rfx() resolves rfx.sh)" $?
           test -f /usr/local/lib/revkit/kill-audit-storms.sh; assert "audit sweeper lib installed" $?
           test -f /usr/local/lib/revkit/rfg-storm-preflight.sh; assert "rfg storm preflight lib installed" $?
-          test -x /usr/local/bin/kill-audit-storms; assert "kill-audit-storms wrapper installed + executable" $?
+          test -x /usr/local/bin/kill-audit-storms.sh; assert "kill-audit-storms.sh helper installed + executable" $?
+          test ! -e /usr/local/bin/kill-audit-storms; assert "no unsuffixed kill-audit-storms wrapper" $?
           git config --global --get-all include.path | grep -qF 'shell/config/gitconfig'; assert "git include.path -> shell/config/gitconfig" $?
           test -f "$HOME/.config/revkit/identity.gitconfig"; assert "per-user identity.gitconfig seeded" $?
           git config --global --get core.hooksPath | grep -qF 'git-hooks'; assert "M-11 core.hooksPath -> repo git-hooks" $?
@@ -530,7 +533,7 @@ jobs:
       - name: Re-run is idempotent (self-healing hook, no duplicate)
         run: |
           set -euo pipefail
-          bash bootstrap.sh
+          bash bootstrap.sh --config "$RUNNER_TEMP/native-config.json"
           count="$(grep -cF '# --- RevealUI environment mode ---' "$HOME/.bashrc")"
           test "$count" -eq 1 || { echo "::error::rc hook duplicated on re-run (count=$count)"; exit 1; }
           echo "ok   idempotent re-run (single rc hook block)"

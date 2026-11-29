@@ -36,7 +36,7 @@ for needle in \
   'rfx --dry-run' \
   'rfx open <repo> <label>' \
   'rfx -- <codex args>' \
-  'rfx -- resume --last' \
+  'rfx -- resume <session-uuid>' \
   'RFX_DRY_RUN'
 do
   if [[ "$help" == *"$needle"* ]]; then
@@ -45,11 +45,16 @@ do
     fail "help missing: $needle"
   fi
 done
-if [[ "$help" == *"auto-continue"* ]] || [[ "$help" == *"never auto-continues"* ]] \
-  || [[ "$help" == *"Use \`rfx -- resume --last\` explicitly"* ]]; then
-  pass "help says there is no auto-continue"
+if [[ "$help" == *"never auto-continues"* ]] && [[ "$help" == *"--last, --all and the picker are refused"* ]]; then
+  pass "help says resume is explicit and --last is refused"
 else
-  fail "help should say resume is explicit"
+  fail "help should say resume is explicit and --last is refused"
+fi
+if grep -F 'die "resume picker requires an explicit target-bound session ID"' "$RFX" >/dev/null \
+  && grep -F 'die "explicit UUID session ID required for resume"' "$RFX" >/dev/null; then
+  pass "rfx refuses resume --last and non-UUID resume selectors"
+else
+  fail "rfx must refuse resume --last and non-UUID resume selectors"
 fi
 
 # Same lib locations rfg uses: source tree and matched install prefix.
@@ -79,11 +84,18 @@ for lib in fleet-root.sh revealui-mcp-env.sh worktree-env.sh revkit-mode.sh; do
   fi
 done
 
-if grep -F 'ln -sfn "$name" "$HELPERS_DIR/rfx"' "$BOOT" >/dev/null \
-  && grep -F '[ "$name" = "rfx.sh" ]' "$BOOT" >/dev/null; then
-  pass "bootstrap symlinks rfx next to the rfx.sh install"
+# Bound runtime provisioning owns the launcher files; bootstrap installs no
+# unsuffixed rfx symlink. The shell function resolves rfx.sh instead.
+if grep -F '"$HELPERS_DIR/rfx"' "$BOOT" >/dev/null; then
+  fail "bootstrap must not install an unsuffixed rfx symlink"
 else
-  fail "bootstrap missing the rfx symlink"
+  pass "bootstrap installs no unsuffixed rfx symlink"
+fi
+if grep -F 'rfc.sh|rfx.sh|rfg.sh)' "$BOOT" >/dev/null \
+  && grep -F '[bound-runtime]' "$BOOT" >/dev/null; then
+  pass "bootstrap leaves rfx.sh to bound runtime provisioning"
+else
+  fail "bootstrap must skip rfx.sh when the runtime binding exists"
 fi
 if grep -E 'CODEX_HOME|/\.codex' "$BOOT" >/dev/null; then
   fail "bootstrap must not write a Codex vendor home"
@@ -103,13 +115,13 @@ else
 fi
 
 if grep -q 'rfx <repo>' "$DOCS" && grep -q 'rfx open' "$DOCS" \
-  && grep -q -- '--dry-run' "$DOCS" && grep -q 'rfx -- resume --last' "$DOCS" \
+  && grep -q -- '--dry-run' "$DOCS" && grep -qF 'rfx -- resume <session-uuid>' "$DOCS" \
   && grep -q 'cursor-agent' "$DOCS" && grep -q 'ancestor' "$DOCS"; then
   pass "rfx-launcher.md covers usage and the ancestor skip"
 else
   fail "rfx-launcher.md missing required usage or sweeper notes"
 fi
-if grep -q 'docs/rfx-launcher.md' "$README" && grep -q 'rfx -- resume --last' "$README"; then
+if grep -q 'docs/rfx-launcher.md' "$README" && grep -qF 'rfx -- resume <session-uuid>' "$README"; then
   pass "README points at rfx next to the other launchers"
 else
   fail "README missing the rfx section"

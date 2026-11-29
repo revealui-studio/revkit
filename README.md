@@ -116,7 +116,8 @@ Deployed automatically by `bootstrap.sh` (`/usr/local/bin/rfc.sh` +
 
 `rfx <repo>` starts Codex in a fleet repo with the same fleet root, worktree
 env, storm preflight, and RevealUI MCP env as `rfg`. It does not auto-continue
-a session. Resume with `rfx -- resume --last`.
+a session. Resume one admitted session with `rfx -- resume <session-uuid>`;
+`--last` and the picker are refused.
 
 ```bash
 rfx revealui

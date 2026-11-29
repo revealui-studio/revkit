@@ -22,7 +22,7 @@ No manual `eval`, no home-directory scripts as source of truth.
 | Global Grok prefs | User home | `~/.grok/config.toml` (permissions/UI only) |
 | Grok HOME stub | **RevKit `rfg` / bootstrap** | Copies `shell/grok-home/AGENTS.md` onto `$GROK_HOME`. No prose rules in HOME. |
 | Grok vendor hooks | **RevKit `rfg` / bootstrap** | Copies `<repo>/.revealui/adapters/grok/hooks/*.json` onto `$GROK_HOME/hooks`. Mechanical deny. |
-| Audit-storm sweeper | **RevKit** | `shell/lib/kill-audit-storms.sh` and `shell/lib/rfg-storm-preflight.sh`. Bootstrap installs both under the matched lib prefix (`/usr/local/lib/revkit/` on Linux/WSL) and a PATH wrapper `kill-audit-storms`. |
+| Audit-storm sweeper | **RevKit** | `shell/lib/kill-audit-storms.sh` and `shell/lib/rfg-storm-preflight.sh`. Bootstrap installs both under the matched lib prefix (`/usr/local/lib/revkit/` on Linux/WSL) and `kill-audit-storms.sh` with the other helpers in `/usr/local/bin`. |
 | Product Grok constitution | **Repo** | `<repo>/.grok/rules/` (harnesses materialize). Loaded when cwd is the product. |
 
 **Not durable:** one-off eval lines, secrets in chat, home-only mint scripts, operator `cp` of policy into `$HOME/.grok`, hand-edits of `$HOME/.grok/AGENTS.md` or `$HOME/.grok/rules/`.
@@ -70,7 +70,7 @@ Leftover home-wide `du` and audit `find` processes wedge WSL disk I/O; the
 sweeper signals only known orphan patterns older than
 `AUDIT_STORM_MIN_AGE_SEC` (default 600). It skips any process whose ancestor
 chain, including itself, contains codex, rfx, grok, rfg, rfc, claude, or
-cursor-agent. Only orphaned storms are cleared. Run `kill-audit-storms` by
+cursor-agent. Only orphaned storms are cleared. Run `kill-audit-storms.sh` by
 hand for an immediate sweep, or `rfg-storm-preflight.sh` for the 120 second
 pre-launch variant.
 
@@ -166,4 +166,4 @@ Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data pl
 | `RFG_CLAIM_FORCE=1` | steal an active claim |
 | `RFG_CLAIM_AGENT` | agent label written into claim JSON |
 | `RFG_STORM_MIN_AGE_SEC` | manual preflight min age in seconds (default 120) |
-| `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms` min age in seconds (default 600) |
+| `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms.sh` min age in seconds (default 600) |

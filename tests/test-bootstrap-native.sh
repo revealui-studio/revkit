@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # test-bootstrap-native.sh
-# A default bootstrap control-layer run must not write ~/.claude and must not
-# run the claude CLI. The opt-in path projects ~/.claude from ~/.revealui.
-# Pre-existing user files without a generated-by-revkit marker are kept.
+# The bootstrap CLI is the native manager configuration contract: the old
+# arguments (--claude-adapter, REVKIT_BOOTSTRAP_ONLY=control, bare runs) are
+# refused before any home, sudo or vendor effect. The native control layer
+# (shell/lib/native-home.sh) is exercised directly: a default layer run must
+# not write ~/.claude and must not run the claude CLI; the opt-in adapter
+# projects ~/.claude from ~/.revealui. Unmarked user files are kept.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -86,6 +89,10 @@ run_boot() {
   local home="$1"
   shift
   local log rc
+  local -a root_env=()
+  if [ "${REVEALFLEET_ROOT+x}" = x ]; then
+    root_env=(REVEALFLEET_ROOT="$REVEALFLEET_ROOT")
+  fi
   log="$(mktemp "$TEST_ROOT/bootstrap.XXXXXX")"
   set +e
   (cd "$home" && env -i HOME="$home" \
@@ -95,8 +102,7 @@ run_boot() {
     TMPDIR="$TEST_ROOT" \
     INFER_LOG="$INFER_LOG" \
     LINK_LOG="${LINK_LOG:-}" \
-    REVEALFLEET_ROOT="${REVEALFLEET_ROOT:-}" \
-    REVEALUI_ROOT="" \
+    ${root_env[@]+"${root_env[@]}"} \
     GROK_HOME="$home/.grok" \
     REVKIT_CLAUDE_ADAPTER="${REVKIT_CLAUDE_ADAPTER:-0}" \
     REVKIT_BOOTSTRAP_ONLY="${REVKIT_BOOTSTRAP_ONLY:-}" \
@@ -107,6 +113,88 @@ run_boot() {
   printf '%s\n' "$rc"
   cat "$log"
 }
+
+# The native control layer as bootstrap loads it, without the installer.
+# --claude-adapter selects the opt-in projection (REVKIT_CLAUDE_ADAPTER=1).
+run_layer() {
+  local home="$1" adapter="${REVKIT_CLAUDE_ADAPTER:-0}"
+  shift
+  [ "${1:-}" != "--claude-adapter" ] || adapter=1
+  local log rc
+  local -a root_env=()
+  if [ "${REVEALFLEET_ROOT+x}" = x ]; then
+    root_env=(REVEALFLEET_ROOT="$REVEALFLEET_ROOT")
+  fi
+  log="$(mktemp "$TEST_ROOT/layer.XXXXXX")"
+  set +e
+  (cd "$home" && env -i HOME="$home" \
+    CLAUDE_LOG="${CLAUDE_LOG:?}" \
+    SUDO_LOG="${SUDO_LOG:?}" \
+    PATH="${BIN:?}:$PATH" \
+    TMPDIR="$TEST_ROOT" \
+    INFER_LOG="$INFER_LOG" \
+    LINK_LOG="${LINK_LOG:-}" \
+    ${root_env[@]+"${root_env[@]}"} \
+    GROK_HOME="$home/.grok" \
+    REVKIT_CLAUDE_ADAPTER="$adapter" \
+    REVKIT_LINK_EDITORS="${REVKIT_LINK_EDITORS:-}" \
+    bash --noprofile --norc -c '
+      set -euo pipefail
+      SCRIPT_DIR="$1"
+      DRY_RUN=0
+      . "$SCRIPT_DIR/lib/platform.sh"
+      . "$SCRIPT_DIR/shell/lib/fleet-root.sh"
+      . "$SCRIPT_DIR/shell/lib/native-home.sh"
+      revkit_bootstrap_control_layer
+    ' bash "$FIXTURE_SOURCE") >"$log" 2>&1
+  rc=$?
+  set -e
+  printf '%s\n' "$rc"
+  cat "$log"
+}
+
+# Every refused CLI run must leave the home, sudo and the vendor CLI untouched.
+no_effects() {
+  local home="$1"
+  [ -z "$(find "$home" -mindepth 1 -print)" ] && [ ! -s "$CLAUDE_LOG" ] && [ ! -s "$SUDO_LOG" ]
+}
+
+# --- bootstrap CLI: the old interface is refused before any effect ---
+CLI="$(new_home)"
+export CLAUDE_LOG="$CLI/claude.log"
+export SUDO_LOG="$CLI/sudo.log"
+export BIN="$CLI/bin"
+: > "$CLAUDE_LOG"
+: > "$SUDO_LOG"
+unset REVEALFLEET_ROOT || true
+export REVKIT_CLAUDE_ADAPTER=0
+CFG="$TEST_ROOT/native-config.json"
+printf '{}\n' > "$CFG"
+cli_case() {
+  local label="$1" want_rc="$2" want_msg="$3"
+  shift 3
+  local out rc body
+  out="$(run_boot "$CLI/home" "$@")"
+  rc="${out%%$'\n'*}"
+  body="${out#*$'\n'}"
+  if [ "$rc" = "$want_rc" ] && printf '%s\n' "$body" | grep -qF -- "$want_msg" && no_effects "$CLI/home"; then
+    pass "$label"
+  else
+    fail "$label (rc=$rc body=$body)"
+  fi
+}
+cli_case "bare bootstrap requires explicit --config" 1 "Bootstrap requires explicit --config"
+cli_case "old --claude-adapter flag is refused" 1 "Unsupported bootstrap argument" --claude-adapter
+cli_case "old --dry-run without --config is refused" 1 "Bootstrap requires explicit --config" --dry-run
+REVKIT_BOOTSTRAP_ONLY=control cli_case "old REVKIT_BOOTSTRAP_ONLY=control harness is gone" 1 "Bootstrap requires explicit --config"
+cli_case "home apply without a reviewed plan is refused" 1 "Home apply requires --plan and --reviewed-sha" \
+  --control-layer apply --config "$CFG"
+cli_case "home apply requires the explicit control-layer operation" 1 "Home apply requires explicit --control-layer apply" \
+  --config "$CFG" --plan "$CFG" --reviewed-sha 0000
+REVEALFLEET_ROOT="" cli_case "empty REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
+  --dry-run --config "$CFG"
+REVEALFLEET_ROOT="relative/fleet" cli_case "relative REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
+  --dry-run --config "$CFG"
 
 # --- default control-layer run ---
 BASE="$(new_home)"
@@ -119,7 +207,6 @@ mkdir -p "$BASE/home/.claude"
 printf 'marker\n' > "$BASE/home/.claude/marker"
 unset REVEALFLEET_ROOT || true
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 # Poison supported host overrides and shell startup with synthetic paths. None
 # may survive the bootstrap child's environment allowlist.
 cat > "$TEST_ROOT/startup.sh" << EOF
@@ -130,7 +217,7 @@ out="$(REVKIT_ROOT="$TEST_ROOT/forbidden/source" \
   REVKIT_CLAUDE_HOME="$TEST_ROOT/forbidden/claude" \
   GROK_HOME="$TEST_ROOT/forbidden/grok" \
   XDG_CONFIG_HOME="$TEST_ROOT/forbidden/config" \
-  BASH_ENV="$TEST_ROOT/startup.sh" run_boot "$BASE/home")"
+  BASH_ENV="$TEST_ROOT/startup.sh" run_layer "$BASE/home")"
 rc="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 if [ ! -e "$TEST_ROOT/forbidden" ] && [ ! -e "$TEST_ROOT/startup.log" ]; then
@@ -207,7 +294,7 @@ else
 fi
 
 # idempotent second default run
-out="$(run_boot "$BASE/home")"
+out="$(run_layer "$BASE/home")"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && [ ! -s "$CLAUDE_LOG" ] \
   && [ "$(find "$BASE/home/.claude" -type f -print)" = "$BASE/home/.claude/marker" ]; then
@@ -224,9 +311,8 @@ export BIN="$OPT/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
-out="$(run_boot "$OPT/home" --claude-adapter)"
+out="$(run_layer "$OPT/home" --claude-adapter)"
 rc="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 if [ "$rc" = "0" ]; then
@@ -269,9 +355,8 @@ export BIN="$DRY/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=""
 unset REVEALFLEET_ROOT || true
-out="$(run_boot "$DRY/home" --dry-run)"
+out="$(run_boot "$DRY/home" --dry-run --config "$CFG")"
 rc="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 if [ "$rc" = "0" ] && [ ! -e "$DRY/home/.claude" ] && [ ! -e "$DRY/home/.revealui" ] \
@@ -279,6 +364,11 @@ if [ "$rc" = "0" ] && [ ! -e "$DRY/home/.claude" ] && [ ! -e "$DRY/home/.revealu
   pass "dry-run does not write ~/.claude or run claude"
 else
   fail "dry-run rc=$rc claude=$(cat "$CLAUDE_LOG") body=$body"
+fi
+if [ "$rc" = "0" ] && no_effects "$DRY/home"; then
+  pass "dry-run with --config writes no home file and never calls sudo"
+else
+  fail "dry-run left effects rc=$rc sudo=$(cat "$SUDO_LOG")"
 fi
 
 # --- native link before vendor projection ---
@@ -299,9 +389,8 @@ EOF
 chmod +x "$LINK/fleet/revcon/link.sh"
 export REVEALFLEET_ROOT="$LINK/fleet"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVKIT_LINK_EDITORS || true
-out="$(run_boot "$LINK/home")"
+out="$(run_layer "$LINK/home")"
 rc="${out%%$'\n'*}"
 editors="$(grep -o 'editor [^ ]*' "$LINK_LOG" | awk '{print $2}' | tr '\n' ' ')"
 first="${editors%% *}"
@@ -313,7 +402,7 @@ else
 fi
 : > "$LINK_LOG"
 export REVKIT_LINK_EDITORS="revealui,cursor"
-out="$(run_boot "$LINK/home")"
+out="$(run_layer "$LINK/home")"
 rc="${out%%$'\n'*}"
 editors="$(grep -o 'editor [^ ]*' "$LINK_LOG" | awk '{print $2}' | tr '\n' ' ')"
 got="$(printf '%s' "$editors" | tr -s ' ' | sed 's/ $//')"
@@ -394,11 +483,10 @@ export BIN="$PRESERVE/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 unset REVKIT_LINK_EDITORS || true
 plant_user_files "$PRESERVE/home"
-out="$(run_boot "$PRESERVE/home")"
+out="$(run_layer "$PRESERVE/home")"
 rc="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 if [ "$rc" = "0" ] \
@@ -430,7 +518,7 @@ else
   fail "projected grok hook is not valid JSON"
 fi
 baks="$(list_baks "$PRESERVE/home")"
-out="$(run_boot "$PRESERVE/home")"
+out="$(run_layer "$PRESERVE/home")"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && [ "$(list_baks "$PRESERVE/home")" = "$baks" ] \
   && [ "$(cat "$PRESERVE/home/.claude/CLAUDE.md")" = "USER claude md" ]; then
@@ -439,7 +527,7 @@ else
   fail "default re-run was not idempotent rc=$rc"
 fi
 printf '\nSTALE\n' >> "$PRESERVE/home/.grok/hooks/m4-sudoers-fs-scan.json"
-out="$(run_boot "$PRESERVE/home")"
+out="$(run_layer "$PRESERVE/home")"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && ! grep -q 'STALE' "$PRESERVE/home/.grok/hooks/m4-sudoers-fs-scan.json" \
   && [ "$(list_baks "$PRESERVE/home")" = "$baks" ] \
@@ -456,10 +544,9 @@ export BIN="$PRESERVE_OPT/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 plant_user_files "$PRESERVE_OPT/home"
-out="$(run_boot "$PRESERVE_OPT/home" --claude-adapter)"
+out="$(run_layer "$PRESERVE_OPT/home" --claude-adapter)"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && [ ! -s "$CLAUDE_LOG" ] \
   && exact_backup "$PRESERVE_OPT/home/.claude/CLAUDE.md" "USER claude md" \
@@ -476,7 +563,7 @@ else
   fail "adapter preserve rc=$rc"
 fi
 baks="$(list_baks "$PRESERVE_OPT/home")"
-out="$(run_boot "$PRESERVE_OPT/home" --claude-adapter)"
+out="$(run_layer "$PRESERVE_OPT/home" --claude-adapter)"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && [ "$(list_baks "$PRESERVE_OPT/home")" = "$baks" ] \
   && exact_backup "$PRESERVE_OPT/home/.claude/CLAUDE.md" "USER claude md" \
@@ -494,7 +581,6 @@ export BIN="$CHECKOUT/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 native="$CHECKOUT/home/.revealui"
 mkdir -p "$native/shell/lib" "$CHECKOUT/home/.grok/hooks"
@@ -504,7 +590,7 @@ printf 'USER grok hook\n' > "$CHECKOUT/home/.grok/hooks/m4-sudoers-fs-scan.json"
 fixture_git -C "$native" init -q
 fixture_git -C "$native" -c user.email=tester@example.com -c user.name=tester -c commit.gpgsign=false add -A
 fixture_git -C "$native" -c user.email=tester@example.com -c user.name=tester -c commit.gpgsign=false commit -q -m 'init'
-out="$(run_boot "$CHECKOUT/home")"
+out="$(run_layer "$CHECKOUT/home")"
 rc="${out%%$'\n'*}"
 body="${out#*$'\n'}"
 if [ "$rc" = "0" ] \
@@ -517,7 +603,7 @@ if [ "$rc" = "0" ] \
 else
   fail "checkout case rc=$rc status=$(fixture_git -C "$native" status --porcelain) body=$body"
 fi
-out="$(run_boot "$CHECKOUT/home")"
+out="$(run_layer "$CHECKOUT/home")"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] && [ -z "$(fixture_git -C "$native" status --porcelain)" ]; then
   pass "second run still does not dirty a revkit checkout"
@@ -533,7 +619,6 @@ export BIN="$HEADER/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 unset REVKIT_LINK_EDITORS || true
 h="$HEADER/home"
@@ -571,7 +656,7 @@ EOF
 cp "$h/.grok/hooks/m4-sudoers-fs-scan.json" "$HEADER/user-grok.json"
 cp "$h/.revealui/hooks/session-start.js" "$HEADER/user-session.js"
 cp "$h/.claude/CLAUDE.md" "$HEADER/user-claude.md"
-out="$(run_boot "$h" --claude-adapter)"
+out="$(run_layer "$h" --claude-adapter)"
 rc="${out%%$'\n'*}"
 grok_bak="$(find "$h/.grok/hooks" -maxdepth 1 -name 'm4-sudoers-fs-scan.json.revkit-bak-*' -type f -print)"
 session_bak="$(find "$h/.revealui/hooks" -maxdepth 1 -name 'session-start.js.revkit-bak-*' -type f -print)"
@@ -599,14 +684,13 @@ export BIN="$BAKSYNC/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 b="$BAKSYNC/home"
 mkdir -p "$b/.revealui/adapters/claude/hooks" "$b/.claude"
 printf 'NATIVE-BAK-KEEP\n' > "$b/.revealui/adapters/claude/CLAUDE.md.revkit-bak-19990101010101"
 printf 'NATIVE-HOOK-BAK\n' > "$b/.revealui/adapters/claude/hooks/m4-sudoers-fs-scan.json.revkit-bak-19990101010101"
 printf 'USER claude md\n' > "$b/.claude/CLAUDE.md"
-out="$(run_boot "$b" --claude-adapter)"
+out="$(run_layer "$b" --claude-adapter)"
 rc="${out%%$'\n'*}"
 if [ "$rc" = "0" ] \
   && [ "$(cat "$b/.revealui/adapters/claude/CLAUDE.md.revkit-bak-19990101010101")" = "NATIVE-BAK-KEEP" ] \
@@ -640,13 +724,12 @@ exec /bin/date "$@"
 EOF
 chmod +x "$SYMLINK/bin/date"
 export REVKIT_CLAUDE_ADAPTER=0
-export REVKIT_BOOTSTRAP_ONLY=control
 unset REVEALFLEET_ROOT || true
 s="$SYMLINK/home"
 mkdir -p "$s/.grok/hooks"
 printf 'USER grok hook\n' > "$s/.grok/hooks/m4-sudoers-fs-scan.json"
 ln -s /nonexistent/revkit-broken "$s/.grok/hooks/m4-sudoers-fs-scan.json.revkit-bak-20000101010101"
-out="$(run_boot "$s")"
+out="$(run_layer "$s")"
 rc="${out%%$'\n'*}"
 taken="$s/.grok/hooks/m4-sudoers-fs-scan.json.revkit-bak-20000101010101"
 alt="$s/.grok/hooks/m4-sudoers-fs-scan.json.revkit-bak-20000101010101-1"
@@ -705,7 +788,7 @@ else
   pass "drifted vendor projection fails against .revealui/content"
 fi
 
-unset CLAUDE_LOG SUDO_LOG BIN LINK_LOG REVKIT_BOOTSTRAP_ONLY REVKIT_CLAUDE_ADAPTER GROK_HOME || true
+unset CLAUDE_LOG SUDO_LOG BIN LINK_LOG REVKIT_CLAUDE_ADAPTER GROK_HOME || true
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

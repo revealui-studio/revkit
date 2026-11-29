@@ -11,6 +11,8 @@
 #   rfx / rfx . at fleet root resolves the reviewed default target
 #   rfx revealui -- --search "fix x"  # args after -- pass through to codex
 #   rfx -- <codex args>  # $PWD target, everything after -- goes to codex
+#   rfx -- resume <session-uuid>  # resume one admitted session; never auto-continues
+#                        # (--last, --all and the picker are refused)
 #   rfx --dry-run [repo] [-- args]    # print the launch plan; no sweep, no exec
 #   rfx auth login       # fresh device-code sign-in in the private Codex home
 #   rfx auth status      # check private Codex sign-in; no MCP token required

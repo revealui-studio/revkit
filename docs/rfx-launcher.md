@@ -4,11 +4,15 @@
 the Codex counterpart of `rfg` (Grok) and `rfc` (Claude). Fleet root, worktree
 env, and Level 1 RevealUI MCP env match `rfg`.
 
-`rfx` does not auto-continue a previous session. Resume explicitly:
+`rfx` does not auto-continue a previous session. Resume one session admitted
+for the target by its UUID:
 
 ```bash
-rfx -- resume --last
+rfx -- resume <session-uuid>
 ```
+
+`resume --last`, `resume --all` and the session picker are refused because they
+do not name a reviewed, target-bound session.
 
 ## Usage
 
@@ -32,7 +36,7 @@ rfx revealui
 rfx open revealui my-label
 rfx --dry-run revealui
 rfx revealui -- --search "triage the failing test"
-rfx -- resume --last
+rfx -- resume <session-uuid>
 ```
 
 Codex `--worktree` has no base ref and would branch from the checkout HEAD.
@@ -60,7 +64,7 @@ Names are matched on the basename of `comm`, argv[0], and argv[1] (so
 inside a live agent session is left alone. Only orphaned storms are cleared.
 
 Standalone
-`kill-audit-storms` uses `AUDIT_STORM_MIN_AGE_SEC` (default 600). The
+`kill-audit-storms.sh` uses `AUDIT_STORM_MIN_AGE_SEC` (default 600). The
 manual preflight uses `RFG_STORM_MIN_AGE_SEC` (default 120).
 
 ## Install
