@@ -231,7 +231,9 @@ purpose.
   `/usr/bin/find`, `/usr/bin/timeout` root-owned, each symlink hop checked.
 - `--install-hooks` needs `--expect-node-sha256` and refuses a `--node`
   source outside a root-owned chain (nvm, fnm or any user-owned node).
-- Grok 1.0.44 does not run `/etc/grok` hooks; 1.0.92 does. `--check` exits 1
+- Live (round 6), Grok 1.0.44 and 1.0.92 both ran the literal hooks; the
+  earlier args forms did not run on 1.0.44. 1.0.92 stays the reviewed
+  floor: `--check` exits 1
   with "enforced hooks inactive" when the Grok on `PATH`, `~/.grok/bin/grok`
   or the agent runtime's pinned grok (the newest
   `/usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json`) is older

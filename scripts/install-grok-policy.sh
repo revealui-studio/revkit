@@ -405,7 +405,7 @@ check_grok_versions() {
     elif version_ge "$v" "$MIN_GROK"; then
       say "grok $v ok: $b"
     else
-      say "enforced hooks inactive: $b is Grok $v, older than $MIN_GROK (it does not run /etc/grok hooks)"
+      say "enforced hooks inactive: $b is Grok $v, older than the reviewed floor $MIN_GROK"
       rc=1
     fi
   done
