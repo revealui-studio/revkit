@@ -278,7 +278,7 @@ for entry in "${PATTERNS[@]}"; do
         json_entries+=("{\"tag\":\"$tag\",\"file\":\"$file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
       fi
     else
-      printf '[LEAK:%s] %s:%s — %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
+      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
     fi
     violations=$((violations+1))
   done < <(grep -rEIn "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" 2>/dev/null || true)
@@ -289,9 +289,9 @@ if [[ -n "${LEAK_JSON:-}" ]]; then
 fi
 
 if (( violations > 0 )); then
-  [[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] FAIL — $violations violation(s). Fix before publishing." >&2
+  [[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] FAIL - $violations violation(s). Fix before publishing." >&2
   exit 1
 fi
 
-[[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] OK — no private paths detected across: ${SCAN_PATHS[*]}"
+[[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] OK - no private paths detected across: ${SCAN_PATHS[*]}"
 exit 0
