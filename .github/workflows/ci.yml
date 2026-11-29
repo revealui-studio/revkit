@@ -549,3 +549,49 @@ jobs:
           persist-credentials: false
       - name: Run native-home bootstrap tests
         run: bash tests/test-bootstrap-native.sh
+
+  test-planning-repository:
+    # Unprivileged owner-bound planning repository identity tests.
+    name: tests/test-planning-repository.py
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Run planning repository tests
+        run: python3 tests/test-planning-repository.py
+
+  test-bootstrap-root-source:
+    # Bootstrap rejects invalid fleet root data before any installer effect.
+    name: tests/test-bootstrap-root-source.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Run bootstrap root source tests
+        run: bash tests/test-bootstrap-root-source.sh
+
+  test-launcher-denial-harness:
+    # Control test: the denial harness must flag a launcher that runs tools,
+    # writes HOME or exits 0 instead of denying.
+    name: tests/test-launcher-denial-harness.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Run launcher denial harness control test
+        run: bash tests/test-launcher-denial-harness.sh
+
+  test-agent-runtime-boundary:
+    # Unprivileged agent runtime boundary tests. Never invokes sudo or root;
+    # privileged reads and identity checks are modeled in-process.
+    name: tests/test-agent-runtime-boundary.py
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Run agent runtime boundary tests
+        run: python3 tests/test-agent-runtime-boundary.py
