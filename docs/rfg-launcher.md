@@ -169,3 +169,20 @@ Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data pl
 | `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit du/find storms before launch |
 | `RFG_STORM_MIN_AGE_SEC` | preflight min age in seconds (default 120) |
 | `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms` min age in seconds (default 600) |
+
+## Machine-wide Grok policy
+
+`rfg` sessions run as a separate agent account with their own Grok home, so a
+deny list in the operator's `~/.grok` does not reach them. The root-owned
+`/etc/grok/requirements.toml` does: Grok Build reads it for every account.
+Its source is revcon `policy/grok/requirements.toml` (deny rules only).
+
+```bash
+# check (no root): exit 0 in sync, 1 drift or absent
+bash scripts/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
+# owner install from the reviewed origin/test ref, root:root 0644, idempotent
+sudo bash scripts/install-grok-policy.sh --install --revcon "$REVEALFLEET_ROOT/revcon"
+```
+
+`bootstrap.sh` runs the check (step 1e) and prints the owner step on drift. It
+does not install the policy itself.

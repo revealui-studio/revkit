@@ -314,6 +314,24 @@ else
   printf '  [skip] shell/grok-home/AGENTS.md missing\n'
 fi
 
+# Machine-wide Grok Build policy (/etc/grok/requirements.toml). Bootstrap only
+# checks it. The owner installs it with sudo from the reviewed revcon ref, so
+# a policy change never rides along with an unrelated bootstrap run.
+echo "[1e] Checking machine-wide Grok policy (/etc/grok/requirements.toml)..."
+_gp_installer="$SCRIPT_DIR/scripts/install-grok-policy.sh"
+_gp_revcon=""
+[ -n "${_FLEET_PIN:-}" ] && _gp_revcon="$_FLEET_PIN/revcon"
+if [ ! -f "$_gp_installer" ]; then
+  printf '  [skip] scripts/install-grok-policy.sh missing\n'
+elif [ -z "$_gp_revcon" ] || [ ! -d "$_gp_revcon" ]; then
+  printf '  [skip] revcon checkout not found under the fleet root\n'
+elif bash "$_gp_installer" --check --revcon "$_gp_revcon"; then
+  :
+else
+  printf '  Owner step: sudo bash %s --install --revcon %s\n' "$_gp_installer" "$_gp_revcon"
+fi
+unset _gp_installer _gp_revcon
+
 # ---------------------------------------------------------------------------
 # Step 2: Sudoers. WSL only (passwordless mount for sandbox drive)
 # ---------------------------------------------------------------------------
