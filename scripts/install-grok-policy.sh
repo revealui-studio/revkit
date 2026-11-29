@@ -174,8 +174,17 @@ except ModuleNotFoundError:
 with open(sys.argv[1], "rb") as fh:
     data = tomllib.load(fh)
 errors = []
-if set(data) != {"permission"}:
-    errors.append(f"top-level keys must be exactly [permission], got {sorted(data)}")
+# The only hooks allowed: enforced from /etc/grok, root-owned node and scripts
+# under /usr/local/lib/revkit. Keep in step with revcon test/grok-policy.test.py.
+def hook(script):
+    return {"matcher": "Bash|run_terminal_command", "hooks": [
+        {"type": "command", "command": "/usr/local/lib/revkit/bin/node",
+         "args": [f"/usr/local/lib/revkit/hooks/{script}"], "timeout": 10}]}
+ENFORCED_HOOKS = {"PreToolUse": [hook("nonukes.js"), hook("dirty-checkout-guard.js")]}
+if "permission" not in data or not set(data) <= {"permission", "hooks"}:
+    errors.append(f"top-level keys must be [permission] and optionally [hooks], got {sorted(data)}")
+if "hooks" in data and data["hooks"] != ENFORCED_HOOKS:
+    errors.append("[hooks] may only hold the nonukes and dirty-checkout-guard PreToolUse hooks, exactly")
 perm = data.get("permission", {})
 if set(perm) != {"deny"}:
     errors.append(f"[permission] may only set deny, got {sorted(perm)}")

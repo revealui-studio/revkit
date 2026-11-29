@@ -175,7 +175,8 @@ Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data pl
 `rfg` sessions run as a separate agent account with their own Grok home, so a
 deny list in the operator's `~/.grok` does not reach them. The root-owned
 `/etc/grok/requirements.toml` does: Grok Build reads it for every account.
-Its source is revcon `policy/grok/requirements.toml` (deny rules only).
+Its source is revcon `policy/grok/requirements.toml` (deny rules plus two
+enforced hooks).
 
 ```bash
 git -C "$REVEALFLEET_ROOT/revcon" fetch origin
@@ -199,3 +200,14 @@ local tag or branch named `origin/test` cannot shadow the reviewed ref.
 
 `bootstrap.sh` runs the check (step 1e) and prints the owner step, with the
 sha256 pin placeholder, on drift. It does not install the policy itself.
+
+The template also carries two enforced PreToolUse hooks, `nonukes` and
+`dirty-checkout-guard`. They run `/usr/local/lib/revkit/bin/node` on
+`/usr/local/lib/revkit/hooks/nonukes.js` and `dirty-checkout-guard.js`, and
+from the root-owned `/etc/grok` layer the agent cannot disable them. The
+installer accepts exactly those two hooks and nothing else, and it installs
+only the policy file: put the scripts and node at those paths, root-owned and
+not writable by the agent account, before relying on the hooks. Until then a
+hook cannot run and lets the call through. `allow_managed_hooks_only = true`
+(only enforced hooks run) is a later step and is not set now; the installer
+refuses it until that step adds it on purpose.

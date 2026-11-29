@@ -161,6 +161,56 @@ deny = ["Bash(npm)", "Bash(a '"$(printf '\xe2\x80\x93')"' b)"]'; do
   publish
 done
 
+# Hooks: exactly the two enforced revkit hooks are accepted, nothing else.
+HOOK_NN='[[hooks.PreToolUse]]
+matcher = "Bash|run_terminal_command"
+hooks = [{ type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/nonukes.js"], timeout = 10 }]'
+HOOK_DC='[[hooks.PreToolUse]]
+matcher = "Bash|run_terminal_command"
+hooks = [{ type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/dirty-checkout-guard.js"], timeout = 10 }]'
+PERM='[permission]
+deny = ["Bash(npm)"]'
+check_hooks() {
+  local want="$1" label="$2" body="$3" out rc
+  write_policy "$body"
+  g commit -q -am hooks
+  publish
+  out="$(run --check --source "$REVCON/policy/grok/requirements.toml" --expect-sha256 "$(blob_sha HEAD)" 2>&1)"; rc=$?
+  if [ "$want" = ok ]; then
+    [ "$rc" -ne 2 ] && pass "accepts $label" || fail "rejected $label: rc=$rc $out"
+  else
+    [ "$rc" -eq 2 ] && grep -q "hooks\|top-level" <<<"$out" && pass "rejects $label" || fail "accepted $label: rc=$rc $out"
+  fi
+  g reset -q --hard HEAD~1
+  publish
+}
+check_hooks ok "the two enforced hooks" "$PERM
+$HOOK_NN
+$HOOK_DC"
+check_hooks bad "one hook only" "$PERM
+$HOOK_NN"
+check_hooks bad "a third hook" "$PERM
+$HOOK_NN
+$HOOK_DC
+[[hooks.PreToolUse]]
+matcher = \"Bash\"
+hooks = [{ type = \"command\", command = \"/tmp/x\" }]"
+check_hooks bad "a hook script outside /usr/local/lib/revkit" "$PERM
+$HOOK_NN
+${HOOK_DC//\/usr\/local\/lib\/revkit\/hooks/\/tmp}"
+check_hooks bad "a hook with failClosed added" "$PERM
+${HOOK_NN/timeout = 10/timeout = 10, failClosed = true}
+$HOOK_DC"
+check_hooks bad "a hook on another event" "$PERM
+$HOOK_NN
+${HOOK_DC/PreToolUse/PostToolUse}"
+check_hooks bad "allow_managed_hooks_only (later step)" "allow_managed_hooks_only = true
+$PERM
+$HOOK_NN
+$HOOK_DC"
+check_hooks bad "hooks without [permission]" "$HOOK_NN
+$HOOK_DC"
+
 # Missing marker in source is rejected.
 printf '%s\n' '[permission]' 'deny = ["Bash(npm)"]' > "$REVCON/policy/grok/requirements.toml"
 g commit -q -am nomarker
