@@ -1,4 +1,4 @@
-# Durable Solutions — Long-Term First, Hotfixes Are Debt
+# Durable Solutions - Long-Term First, Hotfixes Are Debt
 
 **Status:** convention. Applies to every session, product and internal work
 alike. No "just this once" carve-out.

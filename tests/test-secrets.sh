@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-secrets.sh — Tests for shell/shellrc.d/40-secrets.sh (passenv security)
+# test-secrets.sh - Tests for shell/shellrc.d/40-secrets.sh (passenv security)
 set -euo pipefail
 
 PASS=0
@@ -37,7 +37,7 @@ assert_contains() {
     echo "PASS: $label"
     PASS=$((PASS + 1))
   else
-    echo "FAIL: $label — expected to contain: $needle"
+    echo "FAIL: $label - expected to contain: $needle"
     FAIL=$((FAIL + 1))
   fi
 }
@@ -75,7 +75,7 @@ run_passenv() {
     export REVVAULT_STORE="/tmp/fake-revvault-store"
     export PASSAGE_DIR="$REVVAULT_STORE"  # backward-compat alias
 
-    # Stub revvault to return a value — only reached for valid names
+    # Stub revvault to return a value - only reached for valid names
     revvault() {
       echo "dummy-secret-value"
     }
@@ -174,14 +174,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4b. Store resolution — canonical data-dir store wins over stale dotfile
+# 4b. Store resolution - canonical data-dir store wins over stale dotfile
 #     exports (GAP-413 split-store regression)
 # ---------------------------------------------------------------------------
 #
 # The old guard looked for "$REVEALUI_ROOT/passage-store", but bootstrap pins
 # REVEALUI_ROOT to the revkit REPO checkout, so the guard never matched and a
 # stale `export PASSAGE_DIR=~/.passage/store` from an earlier dotfile silently
-# won — interactive shells on the legacy store, clean-env units on the
+# won - interactive shells on the legacy store, clean-env units on the
 # canonical one. These tests pin the fixed contract.
 
 echo ""

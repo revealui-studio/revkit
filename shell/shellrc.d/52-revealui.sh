@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# revealui — retired PATH name (GAP-351). Short command in fleet/vibe shells.
+# revealui - retired PATH name (GAP-351). Short command in fleet/vibe shells.
 #
 # Implementation: shell/bin/revealui.sh (installed by bootstrap as
 # revealui.sh and as ~/.local/bin/revealui). Prints the rfg/rfc replacement
@@ -18,7 +18,7 @@ revealui() {
   elif [ -n "${REVEALUI_ROOT:-}" ] && [ -x "$REVEALUI_ROOT/shell/bin/revealui.sh" ]; then
     impl="$REVEALUI_ROOT/shell/bin/revealui.sh"
   else
-    echo "revealui: retired — use rfg <repo> (Grok) or rfc <repo> (Claude)" >&2
+    echo "revealui: retired - use rfg <repo> (Grok) or rfc <repo> (Claude)" >&2
     return 2
   fi
   "$impl" "$@"

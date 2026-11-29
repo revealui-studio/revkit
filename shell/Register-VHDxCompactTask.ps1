@@ -1,4 +1,4 @@
-# Register-VHDxCompactTask.ps1 — Create scheduled task for weekly VHDx compaction
+# Register-VHDxCompactTask.ps1 - Create scheduled task for weekly VHDx compaction
 # Run once, elevated. Task runs every Sunday at 4 AM.
 
 $taskName = "WSL-VHDx-Compact"

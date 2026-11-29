@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// m4-sudoers-fs-scanner.js — Sudoers + filesystem invariant scanner
+// m4-sudoers-fs-scanner.js - Sudoers + filesystem invariant scanner
 //
 // Spec: internal fleet-security-hardening lane § M-4 (meta-durability-fixes)
 // Companion designs: sprint-tier-0.md T0-1, T0-2, T0-3
@@ -13,21 +13,21 @@
 // Read-only. No mutations. Pure stat + read + parse.
 //
 // Exit codes:
-//   0  — clean: every invariant satisfied
-//   2  — violation: at least one invariant failed; structured findings on stderr
-//   1  — internal error (unexpected exception); stderr describes
+//   0  - clean: every invariant satisfied
+//   2  - violation: at least one invariant failed; structured findings on stderr
+//   1  - internal error (unexpected exception); stderr describes
 //
 // Output format on violation (stderr, one block per finding):
-//   [M-4] <CLASS> VIOLATION: <where> — <rule failed>.
+//   [M-4] <CLASS> VIOLATION: <where> - <rule failed>.
 //     Remediation: <pointer to lane plan, file:line within the lane>
 //
 // No regex authored anywhere in this file (per fleet rule). All parsing
 // uses String.prototype methods + line-by-line iteration + Set lookups.
 //
 // Test-mode env vars (for revkit/tests/m4-scanner/):
-//   M4_SUDOERS_DIR_OVERRIDE  — read sudoers fixtures from this dir instead of /etc/sudoers.d
-//   M4_FS_OVERRIDE_HOME      — pretend $HOME is this dir (for ~/.age-identity, ~/.ssh, ~/.revealui)
-//   M4_FS_OVERRIDE_SUDOLOG   — path to use instead of /var/log/sudo.log
+//   M4_SUDOERS_DIR_OVERRIDE  - read sudoers fixtures from this dir instead of /etc/sudoers.d
+//   M4_FS_OVERRIDE_HOME      - pretend $HOME is this dir (for ~/.age-identity, ~/.ssh, ~/.revealui)
+//   M4_FS_OVERRIDE_SUDOLOG   - path to use instead of /var/log/sudo.log
 
 "use strict";
 
@@ -93,14 +93,14 @@ const REQUIRED_DEFAULTS = new Set([
   "passwd_tries",
 ]);
 
-// Filesystem invariants — table-driven so adding a new file is one row.
+// Filesystem invariants - table-driven so adding a new file is one row.
 // Each entry: {
 //   path: absolute path (HOME-relative paths resolved at scan time),
 //   kind: "file" | "dir" | "ssh-private-keys",
-//   maxMode: octal mode (string) — file/dir mode bits must be <= this value
+//   maxMode: octal mode (string) - file/dir mode bits must be <= this value
 //             when masked with 0o777 (we ignore sticky/setuid/setgid bits),
-//   exactMode: optional — if set, mode must equal exactly,
-//   ownerMustBe: optional — uid that must own the file (root = 0),
+//   exactMode: optional - if set, mode must equal exactly,
+//   ownerMustBe: optional - uid that must own the file (root = 0),
 //   missingOk: if true, missing file is not a violation,
 // }
 function fsInvariants() {
@@ -160,7 +160,7 @@ function fsInvariants() {
 }
 
 // ============================================================================
-// Helpers — pure, no side effects beyond fs.statSync / fs.readFileSync
+// Helpers - pure, no side effects beyond fs.statSync / fs.readFileSync
 // ============================================================================
 
 /**
@@ -241,7 +241,7 @@ function containsGlob(s) {
  *
  * Returns { found, cmdSpec }: `found` is true iff NOPASSWD appears anywhere in
  * the leading tag chain; `cmdSpec` is the command(s)+args after the chain,
- * joined with single spaces. No regex — char scan + Set.
+ * joined with single spaces. No regex - char scan + Set.
  */
 function parseNopasswdEntry(tokens) {
   // Start of the tag chain: first token whose first colon-segment is a known
@@ -347,7 +347,7 @@ function scanSudoersDir() {
         class: "SUDOERS",
         where: `${SUDOERS_DIR}/`,
         ruleDesc:
-          `${SUDOERS_DIR} does not exist — required 00-defaults block cannot be present`,
+          `${SUDOERS_DIR} does not exist - required 00-defaults block cannot be present`,
         remediationFile: "T0-2",
       });
       return { findings, eaccesFiles };
@@ -366,7 +366,7 @@ function scanSudoersDir() {
 
   for (const entry of entries) {
     // Skip backup files matching sudoers conventions (vim ~, dpkg .bak, etc.)
-    // — sudo itself ignores files containing `.` or ending in `~`.
+    // - sudo itself ignores files containing `.` or ending in `~`.
     if (entry.endsWith("~")) continue;
     if (entry.includes(".")) continue;
 
@@ -418,7 +418,7 @@ function scanSudoersDir() {
         const tokens = tokenize(code);
         if (tokens.length < 2) continue;
         let setting = tokens[1];
-        // A negated setting (!name) actively disables it — never satisfaction.
+        // A negated setting (!name) actively disables it - never satisfaction.
         let negated = false;
         if (setting.startsWith("!")) {
           negated = true;
@@ -496,7 +496,7 @@ function scanSudoersDir() {
             class: "SUDOERS",
             where: `${full}:${lineNum}`,
             ruleDesc:
-              `NOPASSWD entry contains glob/wildcard char (one of * ? [ ]) in "${cmd}" — only literal args allowed`,
+              `NOPASSWD entry contains glob/wildcard char (one of * ? [ ]) in "${cmd}" - only literal args allowed`,
             remediationFile: "T0-3",
           });
         }
@@ -514,8 +514,8 @@ function scanSudoersDir() {
               where: `${full}:${lineNum}`,
               ruleDesc:
                 argTokens.length === 0
-                  ? `NOPASSWD to ${head} without a pinned literal arg — every NOPASSWD must be one-script-one-literal-arg (exactly one literal arg required)`
-                  : `NOPASSWD to ${head} pins ${argTokens.length} args — every NOPASSWD must be one-script-one-literal-arg (exactly one literal arg required)`,
+                  ? `NOPASSWD to ${head} without a pinned literal arg - every NOPASSWD must be one-script-one-literal-arg (exactly one literal arg required)`
+                  : `NOPASSWD to ${head} pins ${argTokens.length} args - every NOPASSWD must be one-script-one-literal-arg (exactly one literal arg required)`,
               remediationFile: "T0-3",
             });
           }
@@ -542,7 +542,7 @@ function scanSudoersDir() {
       class: "SUDOERS",
       where: `${SUDOERS_DIR}/00-defaults`,
       ruleDesc:
-        `Required file ${SUDOERS_DIR}/00-defaults is missing — must contain Defaults block with: ${Array.from(REQUIRED_DEFAULTS).join(", ")}`,
+        `Required file ${SUDOERS_DIR}/00-defaults is missing - must contain Defaults block with: ${Array.from(REQUIRED_DEFAULTS).join(", ")}`,
       remediationFile: "T0-2",
     });
   } else if (!defaultsHasAllRequired) {
@@ -587,7 +587,7 @@ function scanFilesystem() {
           findings.push({
             class: "FILESYSTEM",
             where: inv.target,
-            ruleDesc: `${inv.ruleDesc} — file does not exist`,
+            ruleDesc: `${inv.ruleDesc} - file does not exist`,
             remediationFile: inv.remediationFile,
           });
         }
@@ -605,7 +605,7 @@ function scanFilesystem() {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — exists but is not a regular file`,
+          ruleDesc: `${inv.ruleDesc} - exists but is not a regular file`,
           remediationFile: inv.remediationFile,
         });
         continue;
@@ -615,14 +615,14 @@ function scanFilesystem() {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — currently mode ${mode.toString(8).padStart(3, "0")}`,
+          ruleDesc: `${inv.ruleDesc} - currently mode ${mode.toString(8).padStart(3, "0")}`,
           remediationFile: inv.remediationFile,
         });
       } else if (inv.maxMode !== undefined && mode > inv.maxMode) {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — currently mode ${mode.toString(8).padStart(3, "0")}`,
+          ruleDesc: `${inv.ruleDesc} - currently mode ${mode.toString(8).padStart(3, "0")}`,
           remediationFile: inv.remediationFile,
         });
       }
@@ -630,7 +630,7 @@ function scanFilesystem() {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — currently owned by uid ${stat.uid}, required uid ${inv.ownerMustBe}`,
+          ruleDesc: `${inv.ruleDesc} - currently owned by uid ${stat.uid}, required uid ${inv.ownerMustBe}`,
           remediationFile: inv.remediationFile,
         });
       }
@@ -639,7 +639,7 @@ function scanFilesystem() {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — exists but is not a directory`,
+          ruleDesc: `${inv.ruleDesc} - exists but is not a directory`,
           remediationFile: inv.remediationFile,
         });
         continue;
@@ -649,14 +649,14 @@ function scanFilesystem() {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — currently mode ${mode.toString(8).padStart(3, "0")}`,
+          ruleDesc: `${inv.ruleDesc} - currently mode ${mode.toString(8).padStart(3, "0")}`,
           remediationFile: inv.remediationFile,
         });
       } else if (inv.maxMode !== undefined && mode > inv.maxMode) {
         findings.push({
           class: "FILESYSTEM",
           where: inv.target,
-          ruleDesc: `${inv.ruleDesc} — currently mode ${mode.toString(8).padStart(3, "0")}`,
+          ruleDesc: `${inv.ruleDesc} - currently mode ${mode.toString(8).padStart(3, "0")}`,
           remediationFile: inv.remediationFile,
         });
       }
@@ -689,7 +689,7 @@ function scanFilesystem() {
           findings.push({
             class: "FILESYSTEM",
             where: keyPath,
-            ruleDesc: `~/.ssh/${name} (private SSH key) must be mode 600 — currently ${mode.toString(8).padStart(3, "0")}`,
+            ruleDesc: `~/.ssh/${name} (private SSH key) must be mode 600 - currently ${mode.toString(8).padStart(3, "0")}`,
             remediationFile: inv.remediationFile,
           });
         }
@@ -706,7 +706,7 @@ function scanFilesystem() {
 
 function writeFinding(f) {
   process.stderr.write(
-    `[M-4] ${f.class} VIOLATION: ${f.where} — ${f.ruleDesc}.\n` +
+    `[M-4] ${f.class} VIOLATION: ${f.where} - ${f.ruleDesc}.\n` +
       `  Remediation: ${REMEDIATION_LANE} ${f.remediationFile}\n`
   );
 }
@@ -714,7 +714,7 @@ function writeFinding(f) {
 function writePartialReadNotice(eaccesFiles) {
   if (eaccesFiles.length === 0) return;
   process.stderr.write(
-    `[M-4] PARTIAL SCAN: ${eaccesFiles.length} path(s) unreadable (EACCES) — scan was incomplete:\n`
+    `[M-4] PARTIAL SCAN: ${eaccesFiles.length} path(s) unreadable (EACCES) - scan was incomplete:\n`
   );
   for (const p of eaccesFiles) {
     process.stderr.write(`  ${p}\n`);
@@ -757,7 +757,7 @@ function main() {
   // Clean: silent unless --verbose was passed (kept for manual smoke runs).
   if (process.argv.includes("--verbose")) {
     process.stdout.write(
-      `[M-4] OK — sudoers + filesystem invariants satisfied (${sudoersResult.findings.length + fsResult.findings.length} findings; ${allEacces.length} unreadable paths).\n`
+      `[M-4] OK - sudoers + filesystem invariants satisfied (${sudoersResult.findings.length + fsResult.findings.length} findings; ${allEacces.length} unreadable paths).\n`
     );
   }
   process.exit(0);

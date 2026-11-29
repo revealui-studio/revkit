@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RevealUI Studio — fleet-wide pre-push hook (M-11).
+# RevealUI Studio - fleet-wide pre-push hook (M-11).
 #
 # Purpose
 #   Enforce branch-pipeline discipline on private RevealUI fleet repos that
@@ -21,7 +21,7 @@
 #   git config revealui.hooks.no-protection true
 #   ...allows the next push. Visible in `git config --list --local`.
 #   For repos that legitimately need direct-to-main (docs-only with no review,
-#   etc.). Use sparingly — every set should be a documented decision.
+#   etc.). Use sparingly - every set should be a documented decision.
 #
 # Pre-push stdin contract (git-scm.com/docs/githooks#_pre_push)
 #   For each ref being pushed, git writes one line to stdin:
@@ -60,7 +60,7 @@ _info() { printf '[%s] info:  %s\n' "$HOOK_NAME" "$*" >&2; }
 #
 # Read the per-repo opt-out flag. Returns 0 (allow) when set to "true",
 # 1 (enforce) otherwise. The flag is per-repo (local config), never global,
-# never system — global would defeat the durability requirement.
+# never system - global would defeat the durability requirement.
 escape_hatch_engaged() {
     local value
     value="$(git config --local --get "$ESCAPE_HATCH_CONFIG_KEY" 2>/dev/null || true)"
@@ -96,7 +96,7 @@ is_feature_ref() {
 
 # current_branch
 #   Best-effort name of the branch the push originated from. Used in
-#   diagnostics only — enforcement keys off remote_ref, not local state.
+#   diagnostics only - enforcement keys off remote_ref, not local state.
 current_branch() {
     git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "(unknown)"
 }
@@ -139,12 +139,12 @@ is_force_push() {
 #   Returns 0 when every commit verifies; 1 on the first failure.
 #
 #   For new branches (remote_sha == ZERO_SHA) we verify the last
-#   SIGNATURE_VERIFY_MAX_COMMITS commits reachable from local_sha —
+#   SIGNATURE_VERIFY_MAX_COMMITS commits reachable from local_sha -
 #   bounding work on first-time pushes of long-lived branches.
 #
 #   `git verify-commit` exits 0 only when a valid signature is present
 #   AND trusted by the local gpg/ssh keyring. A commit signed by an
-#   untrusted key fails — same as unsigned. That's the intended posture.
+#   untrusted key fails - same as unsigned. That's the intended posture.
 verify_signed_range() {
     local local_sha="$1"
     local remote_sha="$2"
@@ -159,7 +159,7 @@ verify_signed_range() {
     # Enumerate the commits up-front so a `git rev-list` failure is detectable.
     # The old `while read < <(git rev-list ... 2>/dev/null)` form discarded
     # rev-list's exit status: a bad range / missing object produced no output,
-    # the loop body never ran, and the function returned 0 — fail-OPEN, letting
+    # the loop body never ran, and the function returned 0 - fail-OPEN, letting
     # an unverifiable push to a protected branch through. Capture status and
     # fail CLOSED instead. (Assignment is set -e-safe via `|| rev_status=$?`.)
     local commits_raw="" rev_status=0
@@ -171,7 +171,7 @@ verify_signed_range() {
     fi
 
     # Empty output with a clean exit means there are genuinely no new commits to
-    # verify (e.g. a no-op push) — that is a legitimate pass, not a failure.
+    # verify (e.g. a no-op push) - that is a legitimate pass, not a failure.
     local -a commits=()
     [[ -n "$commits_raw" ]] && mapfile -t commits <<< "$commits_raw"
 
@@ -223,7 +223,7 @@ evaluate_ref() {
         # First: was this push opened from a feature/* branch via a PR
         # merge? In practice this hook runs on the developer's machine and
         # we cannot distinguish "merge-via-PR" from "git push origin main"
-        # — both end up writing main directly. The durable enforcement is
+        # - both end up writing main directly. The durable enforcement is
         # therefore: NO direct push to main/test from any branch. PRs land
         # via the GitHub web UI, not via git push.
         local branch
@@ -249,7 +249,7 @@ evaluate_ref() {
 # This block only runs if Rule 1 in evaluate_ref() is bypassed via the
 # per-repo escape hatch. Without the escape hatch, evaluate_ref() blocks
 # the push before these checks ever run. With the escape hatch engaged we
-# STILL enforce no-force-push + signed-commits — the escape hatch only
+# STILL enforce no-force-push + signed-commits - the escape hatch only
 # opens up direct-push, not history rewrites or unsigned commits.
 deep_check_protected_ref() {
     local local_ref="$1"
@@ -264,7 +264,7 @@ deep_check_protected_ref() {
     # slip straight through the deep-check path.
     if [ -n "$local_sha" ] && [ -z "${local_sha//0/}" ]; then
         _err "Deletion of protected branch rejected: $remote_ref"
-        _err "  (the escape hatch covers direct-push only — never branch deletion)"
+        _err "  (the escape hatch covers direct-push only - never branch deletion)"
         return 1
     fi
 
@@ -274,7 +274,7 @@ deep_check_protected_ref() {
         _err "  local:  $local_sha"
         _err "  remote: $remote_sha"
         _err "Remediation: rebase + open a fresh PR; never rewrite shared history."
-        _err "  (escape hatch does NOT cover force-push — history loss is irreversible)"
+        _err "  (escape hatch does NOT cover force-push - history loss is irreversible)"
         return 1
     fi
 

@@ -1,4 +1,4 @@
-# vibe — product-first subset for vibe coders.
+# vibe - product-first subset for vibe coders.
 # Paths are relative to shell/. Bare names resolve under shellrc.d/.
 # Missing files are skipped. Claim/worktree ceremony fragments stay out.
 shellrc.d/00-base.sh

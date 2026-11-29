@@ -1,4 +1,4 @@
-# compact-vhdx.ps1 — Compact WSL VHDx to reclaim freed space on C:
+# compact-vhdx.ps1 - Compact WSL VHDx to reclaim freed space on C:
 # Run elevated (admin). Scheduled via WSL-VHDx-Compact task.
 #
 # Steps:
@@ -22,11 +22,11 @@ if ($VhdxPath.StartsWith('C:\WSL\') -and -not (Test-Path -LiteralPath $VhdxPath)
 
 Write-Host "[compact-vhdx] Starting VHDx compaction for $Distro..."
 
-# Step 1: fstrim inside WSL (best-effort — WSL may not support it, and the
+# Step 1: fstrim inside WSL (best-effort - WSL may not support it, and the
 # scheduled task runs non-interactively so `sudo` may have no tty). A native
 # command's non-zero exit does NOT raise a terminating error even under
 # $ErrorActionPreference='Stop', so the try/catch alone cannot see fstrim
-# failing — check $LASTEXITCODE explicitly (same pattern as the diskpart guard
+# failing - check $LASTEXITCODE explicitly (same pattern as the diskpart guard
 # below). This stays best-effort: warn and continue, since compaction still
 # works without the trim (just reclaims less). The catch covers the case where
 # `wsl` itself is not launchable, which *does* throw.
@@ -34,7 +34,7 @@ Write-Host "[compact-vhdx] Running fstrim..."
 try {
     wsl -d $Distro -- sudo fstrim -av 2>&1 | Write-Host
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "[compact-vhdx] fstrim exited $LASTEXITCODE — skipping trim (compaction continues; less space may be reclaimed). If this persists, add a NOPASSWD sudoers rule for '/usr/sbin/fstrim -av'."
+        Write-Warning "[compact-vhdx] fstrim exited $LASTEXITCODE - skipping trim (compaction continues; less space may be reclaimed). If this persists, add a NOPASSWD sudoers rule for '/usr/sbin/fstrim -av'."
     }
 } catch {
     Write-Host "[compact-vhdx] fstrim skipped ($($_.Exception.Message))"
@@ -71,7 +71,7 @@ $diskpartExit = $LASTEXITCODE
 $diskpartOutput | Write-Host
 Remove-Item $diskpartScript -ErrorAction SilentlyContinue
 if ($diskpartExit -ne 0) {
-    throw "[compact-vhdx] diskpart exited with code $diskpartExit — compaction failed; not reporting success."
+    throw "[compact-vhdx] diskpart exited with code $diskpartExit - compaction failed; not reporting success."
 }
 $after = (Get-Item $VhdxPath).Length
 

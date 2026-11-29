@@ -1,4 +1,4 @@
-# RevealUI Studio — Centralized Git Hooks
+# RevealUI Studio - Centralized Git Hooks
 
 This directory is the deploy target for `git config --global core.hooksPath`.
 Every git operation in a dev environment provisioned by revkit's bootstrap
@@ -11,7 +11,7 @@ during `pnpm install`, taking precedence over the global value).
 These hooks are installed as part of revkit's dev-environment bootstrap so that
 branch-pipeline discipline (PR-only flow; no force-push or unsigned commits on
 protected branches) is enforced consistently on every provisioned machine.
-Installing them centrally through `core.hooksPath` — rather than per-clone —
+Installing them centrally through `core.hooksPath` - rather than per-clone -
 keeps the policy uniform and makes it part of the standard setup rather than a
 per-repo afterthought.
 
@@ -50,7 +50,7 @@ git config revealui.hooks.no-protection true
 The flag is **per-repo local** (never global, never system) and visible in
 `git config --list --local` for audit. Engaging the flag prints a loud warning
 on every push and **does NOT bypass** the force-push or signed-commit checks
-on protected branches — only the direct-push rule. To re-enable:
+on protected branches - only the direct-push rule. To re-enable:
 
 ```bash
 git config --unset revealui.hooks.no-protection
@@ -62,7 +62,7 @@ Both platforms are wired by `bootstrap.sh` (which auto-detects WSL via
 `lib/platform.sh`; `bootstrap-wsl.sh` is now a thin deprecation shim that execs
 `bootstrap.sh`). The deployment differs by platform:
 
-**Linux / WSL** — `bootstrap.sh` copies an LF-normalized `pre-push` into
+**Linux / WSL** - `bootstrap.sh` copies an LF-normalized `pre-push` into
 `~/.config/revkit/git-hooks/` and points `core.hooksPath` there:
 
 ```bash
@@ -72,10 +72,10 @@ git config --global core.hooksPath "$HOME/.config/revkit/git-hooks"
 A normalized copy (not the in-repo file) is used because a `core.hooksPath`
 aimed at the checkout would run a CRLF-corrupted hook if the working tree ever
 carried CRLF endings. **Consequence:** on Linux/WSL, editing `pre-push` in the
-revkit checkout does NOT take effect until the next `bootstrap.sh` run — a
+revkit checkout does NOT take effect until the next `bootstrap.sh` run - a
 `git pull` alone is not enough. Re-running bootstrap is idempotent and safe.
 
-**Windows** — `bootstrap.ps1` points `core.hooksPath` directly at THIS in-repo
+**Windows** - `bootstrap.ps1` points `core.hooksPath` directly at THIS in-repo
 directory (the `.gitattributes` `git-hooks/* text eol=lf` rule keeps the tracked
 hook LF-clean, so no copy is needed):
 
@@ -83,7 +83,7 @@ hook LF-clean, so no copy is needed):
 git config --global core.hooksPath "$revealRoot\git-hooks"
 ```
 
-On Windows the hook tracks the checkout live — a `git pull` of revkit is enough.
+On Windows the hook tracks the checkout live - a `git pull` of revkit is enough.
 
 ### Conflict handling
 
@@ -97,13 +97,13 @@ Bootstrap reads `git config --global --get core.hooksPath` before writing:
 
 The "fail loudly" path is intentional. Silent overwrite would clobber another
 tool's setup; silent skip would silently disable hook enforcement. Neither is
-acceptable — the user picks.
+acceptable - the user picks.
 
 ## CI
 
 `.github/workflows/ci.yml` includes a `git-hooks-validate` job that runs
 `bash -n` + ShellCheck on every file in this directory. Hooks are NOT exercised
-in CI (no real push surface) — only their parse + lint cleanliness is gated.
+in CI (no real push surface) - only their parse + lint cleanliness is gated.
 
 ## Hardline conventions honored
 
@@ -113,11 +113,11 @@ in CI (no real push surface) — only their parse + lint cleanliness is gated.
 - **No tactical shortcuts.** Hook is universal across all repos in the dev env.
   Failure mode is loud + clear remediation pointer. Per-repo opt-out is the
   ONLY escape and it's auditable.
-- **No per-clone hook copies.** Deployment is via global `core.hooksPath` — on
+- **No per-clone hook copies.** Deployment is via global `core.hooksPath` - on
   Windows pointing at this directory, on Linux/WSL at a single bootstrap-managed
   normalized copy under `~/.config/revkit/git-hooks` (one per machine, shared
-  across all clones — not per-clone). Per-clone `.git/hooks/pre-push` is the
-  anti-pattern the spec rejects (per-machine fragility — machine A has the hook,
+  across all clones - not per-clone). Per-clone `.git/hooks/pre-push` is the
+  anti-pattern the spec rejects (per-machine fragility - machine A has the hook,
   machine B doesn't).
 - **Read-only on existing system files.** The hook only reads git plumbing
   output; it mutates nothing.

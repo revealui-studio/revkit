@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test-fleet-workflow-health.sh — regression guard for the fleet
+# tests/test-fleet-workflow-health.sh - regression guard for the fleet
 # workflow health watcher's consecutive-failure predicate (GAP-420).
 #
 # Delegates to the script's own --self-test fixture (network-free, canned

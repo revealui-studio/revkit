@@ -7,7 +7,7 @@
 # Created 2026-05-30 in response to the 3-week silent failure of the
 # 2026-05-17 and 2026-05-24 backup runs (LastTaskResult: 1, no log entries).
 # Same failure pattern as RevealUI-Repo-Sync (May 2026). This is the
-# generalized fix — surface the *class* of failure, not just this instance.
+# generalized fix - surface the *class* of failure, not just this instance.
 
 [CmdletBinding()]
 param(
@@ -52,7 +52,7 @@ function Write-Health {
   $line = "$stamp [$EntryType] $Message"
   Write-Host $line
   # Primary: Application event log (requires source registered once with admin).
-  # Use System.Diagnostics.EventLog directly — Write-EventLog is Windows
+  # Use System.Diagnostics.EventLog directly - Write-EventLog is Windows
   # PowerShell 5.1 only, removed in PowerShell 7+, and this script runs in pwsh.
   try {
     $entryTypeEnum = [System.Diagnostics.EventLogEntryType]::$EntryType
@@ -81,7 +81,7 @@ if (-not (Test-Path $SnapshotDir)) {
 }
 
 # A failed `wsl --export` can return exit 0 yet leave a truncated or 0-byte tar
-# in place — weekly-wsl-backup.ps1 deliberately PRESERVES that bad artifact for
+# in place - weekly-wsl-backup.ps1 deliberately PRESERVES that bad artifact for
 # inspection. Selecting the newest tar purely by timestamp would treat such a
 # fresh failure artifact as a healthy backup, so a weekly run that keeps failing
 # every Sunday would suppress this warning indefinitely while the last usable
@@ -108,12 +108,12 @@ $newest = $allSnapshots | Where-Object { ($_.Length / 1GB) -ge $minGB } | Select
 if (-not $newest) {
   $newestAny   = $allSnapshots | Select-Object -First 1
   $newestAnyGB = [math]::Round($newestAny.Length / 1GB, 2)
-  Write-Health -EntryType 'Error' -Message ("No VALID WSL backup in {0}: newest tar '{1}' is only {2} GB (< {3} GB floor) — a failed/truncated export, not a usable snapshot. Check RevealUI-WSL-Weekly-Backup LastTaskResult." -f $SnapshotDir, $newestAny.Name, $newestAnyGB, [math]::Round($minGB, 2))
+  Write-Health -EntryType 'Error' -Message ("No VALID WSL backup in {0}: newest tar '{1}' is only {2} GB (< {3} GB floor) - a failed/truncated export, not a usable snapshot. Check RevealUI-WSL-Weekly-Backup LastTaskResult." -f $SnapshotDir, $newestAny.Name, $newestAnyGB, [math]::Round($minGB, 2))
   exit 1
 }
 
 # Repeated-failure signal: a valid snapshot exists but newer (sub-floor) tars
-# are piling up on top of it — surfaced in the staleness warning below.
+# are piling up on top of it - surfaced in the staleness warning below.
 $newerInvalid = @($allSnapshots | Where-Object { $_.LastWriteTime -gt $newest.LastWriteTime })
 
 $ageDays = [math]::Round(((Get-Date) - $newest.LastWriteTime).TotalDays, 1)

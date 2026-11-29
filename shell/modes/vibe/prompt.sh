@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# vibe prompt — two-line, git-aware. Stream overlay (orthogonal to vibe)
+# vibe prompt - two-line, git-aware. Stream overlay (orthogonal to vibe)
 # shows the same stream/VAULT marker as fleet when STREAM_SAFE is on.
 
 __rv_vibe_git() {

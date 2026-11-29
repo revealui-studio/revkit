@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-grok-attach.sh — RevKit deploys Grok hooks from the product manager.
+# test-grok-attach.sh - RevKit deploys Grok hooks from the product manager.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

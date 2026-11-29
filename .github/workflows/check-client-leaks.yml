@@ -1,6 +1,6 @@
 name: Client Name Leak Scan
 
-# Thin caller — shared composite action. Job name preserved for rulesets.
+# Thin caller - shared composite action. Job name preserved for rulesets.
 
 on:
   push:

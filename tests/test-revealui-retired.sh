@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-revealui-retired.sh — GAP-351 retire shim (no tmux, points at rfg/rfc).
+# test-revealui-retired.sh - GAP-351 retire shim (no tmux, points at rfg/rfc).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

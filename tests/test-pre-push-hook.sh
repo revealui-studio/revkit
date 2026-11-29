@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-pre-push-hook.sh — Tests for git-hooks/pre-push (M-11 enforcement).
+# test-pre-push-hook.sh - Tests for git-hooks/pre-push (M-11 enforcement).
 #
 # Strategy:
 #   The hook reads stdin (git pre-push contract) and calls git plumbing
@@ -30,7 +30,7 @@ assert_exit() {
         echo "PASS: $label (exit $actual_exit)"
         PASS=$((PASS + 1))
     else
-        echo "FAIL: $label — expected exit $expected_exit, got $actual_exit"
+        echo "FAIL: $label - expected exit $expected_exit, got $actual_exit"
         FAIL=$((FAIL + 1))
     fi
 }
@@ -43,7 +43,7 @@ assert_stderr_contains() {
         echo "PASS: $label"
         PASS=$((PASS + 1))
     else
-        echo "FAIL: $label — stderr missing: $needle"
+        echo "FAIL: $label - stderr missing: $needle"
         echo "  got: $out" | head -c 500
         echo ""
         FAIL=$((FAIL + 1))
@@ -76,7 +76,7 @@ echo "--- Static checks ---"
 # 1. bash -n parse
 assert_exit "hook parses with bash -n" 0 bash -n "$HOOK"
 
-# 2. shebang sanity (no regex — just literal-byte read)
+# 2. shebang sanity (no regex - just literal-byte read)
 shebang_line="$(head -1 "$HOOK")"
 if [[ "$shebang_line" == "#!/usr/bin/env bash" ]]; then
     echo "PASS: shebang is #!/usr/bin/env bash"
@@ -86,9 +86,9 @@ else
     FAIL=$((FAIL + 1))
 fi
 
-# 3. forbid authored regex (`=~`) — fleet hardline
+# 3. forbid authored regex (`=~`) - fleet hardline
 if grep -Fn '=~' "$HOOK" >/dev/null 2>&1; then
-    echo "FAIL: hook contains '=~' (regex match) — violates no-regex hardline"
+    echo "FAIL: hook contains '=~' (regex match) - violates no-regex hardline"
     grep -Fn '=~' "$HOOK" | sed 's/^/  /'
     FAIL=$((FAIL + 1))
 else
@@ -224,7 +224,7 @@ git config revealui.hooks.no-protection true
 
 # With escape hatch + non-force, non-signed-relevant push: hook should warn
 # and allow. But signed-commit check will fire (since we're pushing to main).
-# Our fixture commits are unsigned, so this still fails — but on the
+# Our fixture commits are unsigned, so this still fails - but on the
 # signed-commit check, not on the direct-push rule.
 escape_out="$(printf '%s\n' \
     "refs/heads/main $SHA_MAIN_2_AMENDED refs/heads/main $SHA_MAIN_1" \

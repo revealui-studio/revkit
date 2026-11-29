@@ -23,7 +23,7 @@ function Unregister-DevMountTask {
 
     $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if (-not $existing) {
-        Write-DevLog "Task '$taskName' not found — nothing to remove" -Level WARN -Source 'TaskReg'
+        Write-DevLog "Task '$taskName' not found - nothing to remove" -Level WARN -Source 'TaskReg'
         return
     }
 

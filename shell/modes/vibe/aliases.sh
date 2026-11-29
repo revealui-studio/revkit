@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# vibe aliases — product-first navigation and open helpers.
+# vibe aliases - product-first navigation and open helpers.
 #
 # No tracker / workboard / sync-test / claim completion. rfg and rfc stay
 # available as thin PATH wrappers when the helpers are installed.
@@ -22,7 +22,7 @@ _revkit_vibe_helper() {
   elif [ -n "${REVEALUI_ROOT:-}" ] && [ -x "$REVEALUI_ROOT/shell/bin/${name}.sh" ]; then
     impl="$REVEALUI_ROOT/shell/bin/${name}.sh"
   else
-    echo "${name}: ${name}.sh not installed — run bootstrap.sh (or revkit-mode fleet)" >&2
+    echo "${name}: ${name}.sh not installed - run bootstrap.sh (or revkit-mode fleet)" >&2
     return 1
   fi
   "$impl" "$@"

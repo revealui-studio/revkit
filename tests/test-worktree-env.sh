@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-worktree-env.sh — Rift-inspired ports + claims (RevKit).
+# test-worktree-env.sh - Rift-inspired ports + claims (RevKit).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

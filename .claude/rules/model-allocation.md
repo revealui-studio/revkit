@@ -1,4 +1,4 @@
-# Model Allocation — Work Class First, Provider Second
+# Model Allocation - Work Class First, Provider Second
 
 **Status:** convention. Routes which kind of work goes to which kind of model
 or agent.

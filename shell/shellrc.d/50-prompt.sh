@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# RevealUI prompt — two-line, git-aware, nix-aware, stream/vault secret mode
+# RevealUI prompt - two-line, git-aware, nix-aware, stream/vault secret mode
 
 __rv_git() {
     local b
@@ -13,7 +13,7 @@ __rv_nix() {
     [ -n "${IN_NIX_SHELL:-}" ] || [ -n "${DIRENV_DIR:-}" ] && printf '  nix'
 }
 
-# stream-safe (cyan) vs vault-private allow-print (red) — never print secret values here
+# stream-safe (cyan) vs vault-private allow-print (red) - never print secret values here
 __rv_secret_mode() {
     if [ "${REVVAULT_ALLOW_PRINT:-}" = "1" ] && [ "${STREAM_SAFE:-}" != "1" ] && [ "${REVVAULT_STREAM_SAFE:-}" != "1" ]; then
         printf '  VAULT'

@@ -1,6 +1,6 @@
 name: promotion-gate
 
-# Thin caller — logic lives in the org-shared composite action:
+# Thin caller - logic lives in the org-shared composite action:
 #   RevealUIStudio/.github/.github/actions/promotion-gate
 # Composite (not workflow_call) so the required check context stays exactly
 # "promotion-gate" (repository rulesets). Pin is an immutable commit SHA;

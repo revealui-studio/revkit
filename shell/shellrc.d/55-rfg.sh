@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# rfg — RevealFleet Grok launcher: short command + completion (interactive).
+# rfg - RevealFleet Grok launcher: short command + completion (interactive).
 #
 # Implementation: shell/bin/rfg.sh (installed by bootstrap to /usr/local/bin
 # or ~/.local/bin). Loads RevealUI MCP token from revvault and execs grok.
@@ -16,7 +16,7 @@ rfg() {
   elif [ -n "${REVEALUI_ROOT:-}" ] && [ -x "$REVEALUI_ROOT/shell/bin/rfg.sh" ]; then
     impl="$REVEALUI_ROOT/shell/bin/rfg.sh"
   else
-    echo "rfg: rfg.sh not installed — re-run revkit bootstrap.sh or: ln -s \$REVEALFLEET_ROOT/revkit/shell/bin/rfg.sh ~/.local/bin/rfg.sh" >&2
+    echo "rfg: rfg.sh not installed - re-run revkit bootstrap.sh or: ln -s \$REVEALFLEET_ROOT/revkit/shell/bin/rfg.sh ~/.local/bin/rfg.sh" >&2
     return 1
   fi
   "$impl" "$@"

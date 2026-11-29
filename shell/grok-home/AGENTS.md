@@ -1,4 +1,4 @@
-# Grok — vendor home is a cache
+# Grok - vendor home is a cache
 
 `$HOME/.grok` is Grok's attach point (auth, sessions, UI, hooks). It is **not**
 an authoring surface and **not** the policy SSOT.

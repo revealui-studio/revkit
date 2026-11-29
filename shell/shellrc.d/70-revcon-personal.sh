@@ -1,11 +1,11 @@
 # shellcheck shell=bash
-# revcon — personal opt-out
+# revcon - personal opt-out
 #
 # Sources <planning-checkout>/revcon-profiles/activate.sh when present, which exports
 # REVCON_PRIVATE_PROFILES_DIR (private profile resolution) and
 # REVCON_SKIP_EDITORS=cursor (skip cursor for the operator's own use).
 #
-# Public revcon shipped to RevealUI customers is unaffected — these env vars
+# Public revcon shipped to RevealUI customers is unaffected - these env vars
 # only opt the local shell out of cursor and into a private profile dir; they
 # do not change defaults seen by anyone else.
 #

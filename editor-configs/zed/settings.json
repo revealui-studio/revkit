@@ -1,4 +1,4 @@
-// Zed settings — WINDOWS CLIENT (UI renderer)
+// Zed settings - WINDOWS CLIENT (UI renderer)
 //
 // Portable template for the Windows-side Zed client. Mirrors the deployed
 // %APPDATA%\Zed\settings.json EXCEPT the machine-specific `wsl_connections`
@@ -10,12 +10,12 @@
 // Linux-GUI path is blocked (no Mesa `dzn` ICD on Ubuntu), so Windows-render +
 // WSL-backend is the durable topology. Docs: https://zed.dev/docs/remote-development
 //
-// NOTE — `wsl_connections` is intentionally omitted from this shared template:
+// NOTE - `wsl_connections` is intentionally omitted from this shared template:
 // it encodes your WSL distro, your WSL username, and an absolute project path
 // inside your WSL home, none of which can live in a shared repo (the private-
 // leak CI gate rejects absolute home paths + usernames). Add it to your LOCAL
-// client settings only — one entry per distro with `distro_name`, `user`, and a
-// `projects` list of `{ "paths": [ <absolute path to the repo inside WSL> ] }` —
+// client settings only - one entry per distro with `distro_name`, `user`, and a
+// `projects` list of `{ "paths": [ <absolute path to the repo inside WSL> ] }` -
 // then open the project via the "open wsl" / Remote Projects flow (not the UNC path).
 {
   "agent_servers": {

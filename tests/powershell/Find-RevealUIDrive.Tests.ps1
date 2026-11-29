@@ -25,14 +25,14 @@ AfterAll {
     if ($null -ne $script:OrigUserProfile) { $env:USERPROFILE = $script:OrigUserProfile } else { Remove-Item Env:USERPROFILE -ErrorAction SilentlyContinue }
 }
 
-Describe 'Find-RevealUIDrive (Layer 1 — env var)' {
+Describe 'Find-RevealUIDrive (Layer 1 - env var)' {
     It 'returns the REVEALUI_ROOT path when set and marker exists' {
         $env:REVEALUI_ROOT = $script:FakeRoot
         Find-RevealUIDrive | Should -Be $script:FakeRoot
     }
 }
 
-Describe 'Find-RevealUIDrive (Layer 2 — USERPROFILE fallback)' {
+Describe 'Find-RevealUIDrive (Layer 2 - USERPROFILE fallback)' {
     BeforeEach {
         Remove-Item Env:REVEALUI_ROOT -ErrorAction SilentlyContinue
     }

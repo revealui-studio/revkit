@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# revkit-mode.sh — resolve and apply RevKit shell modes (fleet / vibe / bare).
+# revkit-mode.sh - resolve and apply RevKit shell modes (fleet / vibe / bare).
 #
 # Resolution: REVEALUI_MODE env > ~/.config/revkit/mode > fleet default.
 # Compat: managed is a silent alias for fleet (documented, no warning).

@@ -1,13 +1,13 @@
-# Secrets and Key Management — One Vault Is the Source of Truth
+# Secrets and Key Management - One Vault Is the Source of Truth
 
 ## The rule
 
 Every secret a project depends on lives in one vault. Full stop.
 
-- **Every secret** — API keys, database URLs, webhook secrets, JWT or
+- **Every secret** - API keys, database URLs, webhook secrets, JWT or
   session secrets, signing keys, license keys, hosting tokens, OAuth client
   secrets, SSH keys, anything else.
-- **Lives in the vault** — not in `.env` files, not in `.env.local`, not in
+- **Lives in the vault** - not in `.env` files, not in `.env.local`, not in
   committed config, not in CI secrets UIs as the primary store (CI secrets
   are a downstream mirror, never the source).
 

@@ -114,7 +114,7 @@ if ($r) {
     # Verify
     $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     if (-not $task) {
-        Write-DevLog 'Task registration failed — task not found after creation' -Level ERROR -Source 'TaskReg'
+        Write-DevLog 'Task registration failed - task not found after creation' -Level ERROR -Source 'TaskReg'
         return
     }
 

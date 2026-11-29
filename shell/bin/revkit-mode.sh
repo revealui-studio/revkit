@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# revkit-mode — print or persist the RevKit shell mode.
+# revkit-mode - print or persist the RevKit shell mode.
 #
 # The interactive `revkit-mode` function (shell/shellrc.d/05-revkit-mode.sh)
 # applies the mode in the current shell. This PATH helper writes

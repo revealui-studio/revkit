@@ -100,7 +100,7 @@ if ($revealRoot) {
     Write-Host "  Written to: $profilePath" -ForegroundColor Green
 }
 
-# Remove CFA exception if we added it (leave pwsh.exe allowed — it's safe)
+# Remove CFA exception if we added it (leave pwsh.exe allowed - it's safe)
 # Keeping it allows future profile edits without re-elevation
 if ($addedCfa) {
     Write-Host "  Note: pwsh.exe added to CFA allowlist permanently" -ForegroundColor Gray
@@ -109,7 +109,7 @@ if ($addedCfa) {
 # --- Step 5: Register scheduled task for auto-mount ---
 Write-Host "[5/6] Registering auto-mount scheduled task..."
 # create-mount-task.ps1 was folded into the RevStation module as
-# Register-DevMountTask. Call the cmdlet directly and fail loudly — the old
+# Register-DevMountTask. Call the cmdlet directly and fail loudly - the old
 # warn-and-skip on the missing script left fresh hosts without the
 # WSL-Mount-DevDrive task while still printing "Bootstrap Complete".
 Import-Module (Join-Path $revealRoot 'powershell\Modules\RevealUI.RevStation') -Force
@@ -133,9 +133,9 @@ $hooksDir   = Join-Path $revealRoot "git-hooks"
 $prePushHook = Join-Path $hooksDir "pre-push"
 
 if (-not (Test-Path $prePushHook)) {
-    Write-Host "  WARNING: $prePushHook not found — skipping M-11 wiring" -ForegroundColor Yellow
+    Write-Host "  WARNING: $prePushHook not found - skipping M-11 wiring" -ForegroundColor Yellow
 } elseif (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-    Write-Host "  WARNING: git not on PATH — skipping M-11 wiring" -ForegroundColor Yellow
+    Write-Host "  WARNING: git not on PATH - skipping M-11 wiring" -ForegroundColor Yellow
 } else {
     # Read current global hooksPath. `git config --get` exits 1 when unset;
     # tolerate that without tripping the script.

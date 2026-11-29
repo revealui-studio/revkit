@@ -7,7 +7,7 @@ Studio private TRACKER (not in public product repos). Day-to-day free surfaces:
 `docs/TRACKER.md` in that private planning tree. Do not invent a second fleet
 plan inside a public product repo.
 
-Session plan files in `~/.claude/plans/` are ephemeral scratch — do not treat as
+Session plan files in `~/.claude/plans/` are ephemeral scratch - do not treat as
 durable, and do not promote them into a repo's `docs/`.
 
 ## Per-product plans

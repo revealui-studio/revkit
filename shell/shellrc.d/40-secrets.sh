@@ -8,7 +8,7 @@
 #
 # Store resolution (GAP-413 fix): the canonical store lives in the REVEALUI
 # DATA dir (~/.revealui/passage-store, per the fleet secrets rule), NOT under
-# REVEALUI_ROOT — bootstrap pins REVEALUI_ROOT to the revkit REPO checkout, so
+# REVEALUI_ROOT - bootstrap pins REVEALUI_ROOT to the revkit REPO checkout, so
 # the old "$REVEALUI_ROOT/passage-store" guard never matched and shells fell
 # through to whatever stale PASSAGE_DIR an earlier dotfile exported (the
 # split-store drift: interactive shells on the legacy ~/.passage/store while
@@ -86,7 +86,7 @@ passenv-file() {
             *) continue ;;
         esac
         # Capture the key with POSIX parameter expansion, NOT [[ =~ ]] +
-        # ${BASH_REMATCH[1]}: under zsh (a real target — bootstrap.sh sources
+        # ${BASH_REMATCH[1]}: under zsh (a real target - bootstrap.sh sources
         # this file into ~/.zshrc) BASH_REMATCH is never populated, so the
         # captured name would be empty, the blocklist below would never match,
         # and a vault env-file could quietly set PATH / LD_PRELOAD /

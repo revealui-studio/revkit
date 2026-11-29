@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# revealui-mcp-env — shared loader for Level 1 RevealUI MCP attach
+# revealui-mcp-env - shared loader for Level 1 RevealUI MCP attach
 #
 # Sourced by rfg.sh (and optional interactive helpers). Does NOT print secrets.
 #

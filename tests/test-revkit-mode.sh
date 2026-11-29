@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-revkit-mode.sh — mode resolution (managed→fleet) and vibe subset.
+# test-revkit-mode.sh - mode resolution (managed→fleet) and vibe subset.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,7 +18,7 @@ assert_eq() {
   if [ "$got" = "$want" ]; then
     pass "$label"
   else
-    fail "$label — got '$got' want '$want'"
+    fail "$label - got '$got' want '$want'"
   fi
 }
 

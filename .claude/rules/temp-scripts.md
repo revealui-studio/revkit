@@ -1,4 +1,4 @@
-# Temp Scripts — Registered Lifecycle, No Orphans
+# Temp Scripts - Registered Lifecycle, No Orphans
 
 **Status:** convention.
 

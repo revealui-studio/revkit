@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-local-ai-shell.sh — Tests for shell/shellrc.d/25-local-ai.sh
+# test-local-ai-shell.sh - Tests for shell/shellrc.d/25-local-ai.sh
 set -euo pipefail
 
 PASS=0
@@ -11,7 +11,7 @@ assert_eq() {
     echo "PASS: $label"
     PASS=$((PASS + 1))
   else
-    echo "FAIL: $label — got '$got' want '$want'"
+    echo "FAIL: $label - got '$got' want '$want'"
     FAIL=$((FAIL + 1))
   fi
 }
@@ -22,7 +22,7 @@ assert_empty() {
     echo "PASS: $label"
     PASS=$((PASS + 1))
   else
-    echo "FAIL: $label — expected empty, got '$got'"
+    echo "FAIL: $label - expected empty, got '$got'"
     FAIL=$((FAIL + 1))
   fi
 }

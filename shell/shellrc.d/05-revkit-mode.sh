@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# revkit-mode — switcher for fleet / vibe / bare (interactive).
+# revkit-mode - switcher for fleet / vibe / bare (interactive).
 #
 # Implementation: shell/lib/revkit-mode.sh (resolver) + shell/bin/revkit-mode.sh
 # (PATH helper that writes ~/.config/revkit/mode). This wrapper applies the

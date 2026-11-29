@@ -1,4 +1,4 @@
-# opensrc — Package Source Context
+# opensrc - Package Source Context
 
 ## What It Is
 
@@ -35,7 +35,7 @@ opensrc rm zod --cwd "$REVEALFLEET_ROOT/revealui"
 ## Conventions
 
 - Always pass `--cwd "$REVEALFLEET_ROOT/revealui"` (opensrc writes to cwd). Fleet root is the rfg bootstrap pin, never `$HOME/revealfleet` at runtime.
-- The `opensrc/` directory is gitignored — fetch on demand, don't hoard
+- The `opensrc/` directory is gitignored - fetch on demand, don't hoard
 - After fetching, read files directly from `opensrc/<package>/` with the Read tool
 - Clean up when done if the source is no longer needed: `opensrc rm <package>`
 - Prefer fetching over guessing when you're unsure how a dependency behaves

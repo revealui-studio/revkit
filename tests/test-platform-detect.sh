@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/test-platform-detect.sh — fixture-driven unit tests for lib/platform.sh.
+# tests/test-platform-detect.sh - fixture-driven unit tests for lib/platform.sh.
 #
 # Drives detection with synthetic env/marker snapshots so classification is
 # asserted WITHOUT the real OS. The decisive WSL signal is the /run/WSL directory;
 # fixtures toggle it via REVKIT_WSL_RUN_DIR pointing at an existing/nonexistent dir.
-# Fixtures contain only synthetic descriptors — no real hostnames/usernames.
+# Fixtures contain only synthetic descriptors - no real hostnames/usernames.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

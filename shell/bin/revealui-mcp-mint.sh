@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# revealui-mcp-mint — mint CLI device token into revvault (fleet-owned)
+# revealui-mcp-mint - mint CLI device token into revvault (fleet-owned)
 #
 # Interactive OTP flow against studio-auth. Canonical secret path:
 #   revealui/dev/mcp/cli-token

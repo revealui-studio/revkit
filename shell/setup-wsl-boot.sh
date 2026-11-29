@@ -81,7 +81,7 @@ DISABLE_SERVICES=(
     snapd.autoimport.service
 )
 
-# Detect Windows home — prefer $WINDOWS_HOME env override, then user with .revealui/, else first non-system /mnt/c/Users/* dir
+# Detect Windows home - prefer $WINDOWS_HOME env override, then user with .revealui/, else first non-system /mnt/c/Users/* dir
 if [ -z "${WINDOWS_HOME:-}" ]; then
     for _hd in /mnt/c/Users/*/.revealui; do
         [ -d "$_hd" ] || continue
@@ -170,7 +170,7 @@ echo ""
 # --- Step 1: Deploy wsl.conf ---
 echo "[1/6] Deploying wsl.conf → /etc/wsl.conf..."
 deploy_config "$CONFIG_DIR/wsl.conf" /etc/wsl.conf
-echo "  Copied (boot-critical — not symlinked)"
+echo "  Copied (boot-critical - not symlinked)"
 
 # --- Step 2: Mask unnecessary services ---
 echo "[2/6] Masking unnecessary services..."
@@ -193,7 +193,7 @@ echo "  Default target: multi-user.target"
 
 # --- Step 5: Deploy .wslconfig to Windows home ---
 # Only revkit-managed files (carrying the managed-by-revkit marker) are ever
-# overwritten. A user-authored .wslconfig — hand-tuned memory/networking — is
+# overwritten. A user-authored .wslconfig - hand-tuned memory/networking - is
 # preserved untouched; the old unconditional deploy silently clobbered it on
 # every bootstrap re-run.
 echo "[5/6] Deploying .wslconfig → Windows home..."

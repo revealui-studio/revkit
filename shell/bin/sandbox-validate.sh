@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sandbox environment validation — health checks for DevKit tiers
+# Sandbox environment validation - health checks for DevKit tiers
 # Installed to /usr/local/bin/ by bootstrap.sh
 # Usage: sandbox validate [--verbose] [--json]
 
@@ -57,7 +57,7 @@ json_escape() {
     printf '%s' "$s"
 }
 
-# JSON checks array — each entry is a pre-formatted JSON object string
+# JSON checks array - each entry is a pre-formatted JSON object string
 JSON_CHECKS=()
 
 # Append a check result to the JSON array
@@ -278,7 +278,7 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
         check_pass "Docker daemon reachable"
         docker_ok=true
     else
-        check_skip "Docker daemon not running — skipping container checks"
+        check_skip "Docker daemon not running - skipping container checks"
     fi
 
     if $docker_ok; then
@@ -313,7 +313,7 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
                 check_fail "Postgres port mapping unexpected: ${pg_port:-none}"
             fi
         else
-            check_skip "Postgres container not running — cannot check port"
+            check_skip "Postgres container not running - cannot check port"
         fi
 
         # 21. Redis on correct port (6380)
@@ -325,7 +325,7 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
                 check_fail "Redis port mapping unexpected: ${redis_port:-none}"
             fi
         else
-            check_skip "Redis container not running — cannot check port"
+            check_skip "Redis container not running - cannot check port"
         fi
     fi
 fi

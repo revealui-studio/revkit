@@ -8,7 +8,7 @@ function Sync-RevealUIToWindows {
     .DESCRIPTION
         Fetches from origin and fast-forward merges. Skips if the working tree is
         dirty or if fast-forward is not possible. Replaces the old robocopy-based
-        mirror approach — C: is now a full git clone, not a read-only copy.
+        mirror approach - C: is now a full git clone, not a read-only copy.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([void])]
@@ -40,7 +40,7 @@ function Sync-RevealUIToWindows {
     }
     if ($dirty) {
         Write-DevLog "Skipping RevealUI: uncommitted changes" -Level WARN -Source 'Sync' -LogFile $logFile
-        Write-Warning "Skipping RevealUI sync — uncommitted changes in $RepoPath"
+        Write-Warning "Skipping RevealUI sync - uncommitted changes in $RepoPath"
         return
     }
 

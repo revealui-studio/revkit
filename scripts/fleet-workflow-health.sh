@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# fleet-workflow-health.sh — watcher-of-watchers (GAP-420).
+# fleet-workflow-health.sh - watcher-of-watchers (GAP-420).
 #
 # For each fleet repo, flags any GitHub Actions workflow whose N most recent
-# COMPLETED runs are ALL "failure". A single red run never trips this — the
+# COMPLETED runs are ALL "failure". A single red run never trips this - the
 # check only fires on N-deep consecutive failure, because the status repo's
 # Update Template workflow failed every run for 3+ weeks (2026-07-05 through
 # 2026-07-25) before anyone noticed (GAP-420). Nothing was watching it.
 #
 # See .github/workflows/fleet-workflow-health.yml for the schedule + alert
 # path: a failing run of THAT workflow generates GitHub's own workflow-failure
-# email to the owner, which is the alert channel here — there is no separate
+# email to the owner, which is the alert channel here - there is no separate
 # notification wiring in this script.
 #
 # Usage:
@@ -17,7 +17,7 @@
 #   bash scripts/fleet-workflow-health.sh --self-test  # exercise the predicate against canned JSON, no network
 #
 # Requires: gh (authenticated with enough scope to read each repo's Actions
-# runs — see the workflow file header for what the CI token can actually see),
+# runs - see the workflow file header for what the CI token can actually see),
 # jq.
 
 set -uo pipefail
@@ -37,7 +37,7 @@ REPOS=(revealui revdev revkit revskills revvault revcon agency revforge status)
 # "unhealthy" requires the workflow to have at least N COMPLETED runs AND all
 # N most recent completed runs to have concluded "failure". A workflow with
 # fewer than N completed runs, or any conclusion other than "failure" among
-# its N most recent, is never flagged — this is what keeps a single red run
+# its N most recent, is never flagged - this is what keeps a single red run
 # (or a still-flaky one) from false-alarming.
 # ---------------------------------------------------------------------------
 unhealthy_workflows() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-fleet-root.sh — pin / infer / explicit env. Never $HOME as a code root.
+# test-fleet-root.sh - pin / infer / explicit env. Never $HOME as a code root.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,8 +1,8 @@
-# `rfc` — RevealFleet Claude launcher (secure, zero-prompt)
+# `rfc` - RevealFleet Claude launcher (secure, zero-prompt)
 
 `rfc` starts a Claude Code session whose **process runs inside WSL**, rooted in
-a RevealFleet repo. That single property — claude running in WSL rather than on
-the Windows host — is what makes a secure, prompt-free session possible.
+a RevealFleet repo. That single property - claude running in WSL rather than on
+the Windows host - is what makes a secure, prompt-free session possible.
 
 ## Why this exists
 
@@ -17,7 +17,7 @@ That wrapper breaks permissions two ways:
 
 1. **Un-allowlistable.** The real command is an opaque string inside the
    quotes, so no narrow prefix rule can match it. The only rule that covers it
-   is `Bash(wsl.exe *)` — which approves *any* command, i.e. it is
+   is `Bash(wsl.exe *)` - which approves *any* command, i.e. it is
    `bypassPermissions` by the back door.
 2. **Hook bypass.** The PreToolUse deny-list hook never sees the inner command,
    so `.env`/lockfile/destructive-op guards do not fire on wrapped calls.
@@ -33,7 +33,7 @@ the secure zero-prompt configuration.
 ```bash
 rfc                  # use $PWD if inside the fleet (root or a repo)
 rfc revealui         # cd product checkout + exec claude
-# Fleet root is a valid session — rfc / rfc . there does not exit 2.
+# Fleet root is a valid session - rfc / rfc . there does not exit 2.
 
 rfc revealui --continue   # trailing args pass through to claude verbatim
 
@@ -52,7 +52,7 @@ rfc claim list
 rfc claim release revealui marketing/ves-fo-managed
 rfc claim sweep
 
-The PATH name `revealui` (tmux workspace launcher) is retired — GAP-351.
+The PATH name `revealui` (tmux workspace launcher) is retired - GAP-351.
 Use `rfc <repo>` or `rfg <repo>`, not a multiplexer.
 ```
 
@@ -73,7 +73,7 @@ to fail closed.
 | WSL terminal | Yes | `rfc <repo>` |
 | Claude Code terminal | Yes (launch inside WSL) | `rfc <repo>` |
 | Zed integrated terminal | Yes | open the project via the Ubuntu `wsl_connections` entry, then `rfc` (or the Zed task below) |
-| Zed Claude extension (`claude-acp`) | Yes — **only** when the project is opened through the WSL connection | the ACP agent then runs remotely in WSL; nothing else to configure |
+| Zed Claude extension (`claude-acp`) | Yes - **only** when the project is opened through the WSL connection | the ACP agent then runs remotely in WSL; nothing else to configure |
 | Claude Desktop (Windows) | **No** | its local agent ("Cowork") runs on the Windows host with no setting to target WSL. Use Desktop for chat + MCP, not fleet code execution. |
 
 ### Zed task
@@ -94,7 +94,7 @@ and both the integrated terminal and the `claude-acp` agent run native in WSL.
 ## Install
 
 `rfc.sh` is deployed to `/usr/local/bin/rfc.sh` and `50-rfc.sh` is sourced
-automatically — both by `bootstrap.sh` (no extra step):
+automatically - both by `bootstrap.sh` (no extra step):
 
 ```bash
 bash /mnt/c/Users/$USER/.revealui/bootstrap.sh

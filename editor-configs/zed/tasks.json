@@ -1,7 +1,7 @@
-// Zed task template — RevealFleet Claude launcher.
+// Zed task template - RevealFleet Claude launcher.
 //
 // Deploy to one of:
-//   ~/.config/zed/tasks.json            (WSL-remote Zed, global) — recommended
+//   ~/.config/zed/tasks.json            (WSL-remote Zed, global) - recommended
 //   <repo>/.zed/tasks.json              (per-project)
 //
 // Requires that Zed open the project through the Ubuntu WSL connection

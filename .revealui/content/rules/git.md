@@ -7,7 +7,7 @@
 - Description in imperative mood, lowercase, no period
 - Keep subject line under 72 characters
 
-## GitHub CLI (`gh`) — repo pin form
+## GitHub CLI (`gh`) - repo pin form
 
 Prefer short `-R owner/repo` over long `--repo`. Always pin the repo so the
 command works from any cwd. Prefer unquoted labels when the label has no spaces.
@@ -27,7 +27,7 @@ Owner-action one-liners in wrap-ups must use this form (see disposition-actions)
 ## Branch Flow (test → main)
 - Feature/fix/chore branches base on **`test`**, never `main`. Open the PR against `test`.
 - `main` only ever receives changes via a promotion PR whose head is `test` (enforced by `promotion-gate.yml`). Never push directly to `main` or `test`, and never open a feature PR directly against `main`.
-- Merge manually after review — no auto-merge.
+- Merge manually after review - no auto-merge.
 
 ### Promotion playbook (test → main)
 

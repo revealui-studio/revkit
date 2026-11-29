@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# rfc — RevealFleet Claude launcher: short command + completion (interactive).
+# rfc - RevealFleet Claude launcher: short command + completion (interactive).
 #
 # The robust implementation lives at /usr/local/bin/rfc.sh (deployed by
-# bootstrap.sh). This file — auto-sourced in fleet interactive
-# shells via the ~/.bashrc hook — just provides the short `rfc` name and
+# bootstrap.sh). This file - auto-sourced in fleet interactive
+# shells via the ~/.bashrc hook - just provides the short `rfc` name and
 # tab-completion over ~/revealfleet/* repos. See docs/rfc-launcher.md.
 
 rfc() {
@@ -15,19 +15,19 @@ rfc() {
   elif [ -x "$HOME/.local/bin/rfc.sh" ]; then
     impl="$HOME/.local/bin/rfc.sh"
   else
-    echo "rfc: rfc.sh not installed — run bootstrap.sh" >&2
+    echo "rfc: rfc.sh not installed - run bootstrap.sh" >&2
     return 1
   fi
   "$impl" "$@"
 }
 
-# Muscle-memory aliases — rfc is the single canonical launcher. If you have
+# Muscle-memory aliases - rfc is the single canonical launcher. If you have
 # personal rf/rfclaude shell functions predating RevKit, delete them so these
 # canonical aliases win regardless of source order.
 alias rf='rfc'
 alias rfclaude='rfc'
 
-# Bash tab-completion over ~/revealfleet/* — bash only. zsh has its own completion
+# Bash tab-completion over ~/revealfleet/* - bash only. zsh has its own completion
 # system and lacks complete/compgen/mapfile, so this block no-ops there.
 if [ -n "${BASH_VERSION:-}" ] && command -v complete >/dev/null 2>&1; then
   _rfc_complete() {

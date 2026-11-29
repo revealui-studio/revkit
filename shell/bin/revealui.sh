@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# revealui — retired PATH name (GAP-351).
+# revealui - retired PATH name (GAP-351).
 #
 # The untracked ~/.local/bin/revealui was a tmux workspace launcher aimed at
 # ~/projects. Agent sessions do not persist in a multiplexer (ADR

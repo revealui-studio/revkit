@@ -1,4 +1,4 @@
-# RevKit — Contributor Onboarding
+# RevKit - Contributor Onboarding
 
 RevKit is an **operator machine kit**, not a customer runtime. Use it to
 provision a RevealUI Studio workstation (macOS, native Linux, WSL2; WSL-first).
@@ -39,7 +39,7 @@ bash bootstrap.sh --dry-run     # prints every step, changes nothing
 bash bootstrap.sh               # apply
 ```
 
-> `bootstrap-wsl.sh` still works (it is a thin shim that execs `bootstrap.sh`) —
+> `bootstrap-wsl.sh` still works (it is a thin shim that execs `bootstrap.sh`) -
 > prefer `bootstrap.sh` in new docs and scripts.
 
 ## 3. What bootstrap does
@@ -57,10 +57,10 @@ bash bootstrap.sh               # apply
 | 9 | Wire fleet rules via `revcon/link.sh`: `--editor revealui` first, then project vendor editors (skipped if revcon is absent) | all |
 | 10 | Fleet-wide M-11 pre-push hook (`git config --global core.hooksPath`) | all |
 
-## 4. Configuration model — neutral configs, machine-local identity
+## 4. Configuration model - neutral configs, machine-local identity
 
 RevKit ships **identity-free** configs under `shell/config/` (committed). Your
-**personal** values stay machine-local and are **never committed** — bootstrap
+**personal** values stay machine-local and are **never committed** - bootstrap
 seeds them into `~/.config/revkit/`:
 
 | File | What you set |
@@ -69,12 +69,12 @@ seeds them into `~/.config/revkit/`:
 | `~/.config/revkit/ssh.local` | your SSH `Host` blocks |
 
 The tracked `shell/config/gitconfig` and `shell/config/ssh-config` `include` /
-`Include` those files. To set your identity, edit them directly — there is **no
+`Include` those files. To set your identity, edit them directly - there is **no
 profile or render step** (the old TOML-profile/`render.sh` model was removed).
 
 ## 5. Verify
 
-Open a new shell — you should see:
+Open a new shell - you should see:
 
 ```
 ● RevKit: fleet (/path/to/revkit)
@@ -102,7 +102,7 @@ orthogonal: `STREAM_SAFE`, `RV_STREAM=1`, `stream-safe`, `vault-private`, or
 
 **YouTube / OBS:** capture a **fleet or vibe** terminal with stream-safe ON.
 Keep any vault-private window out of the capture layout. Stream-safe does
-**not** redact IDE chat panes (Claude, Grok, Cursor, Zed) — keep those off
+**not** redact IDE chat panes (Claude, Grok, Cursor, Zed) - keep those off
 stream.
 
 Optional Windows Terminal profiles (merge the sample into your settings; RevKit
@@ -116,14 +116,14 @@ To start a secure, WSL-native Claude session in a fleet repo, use `rfc <repo>`
 ## 6. Upgrading an older install
 
 The runtime tree moved from `wsl/` to `shell/` (and `bashrc.d/` to
-`shellrc.d/`). Just re-run `bootstrap.sh` — the rc-hook is self-healing and
+`shellrc.d/`). Just re-run `bootstrap.sh` - the rc-hook is self-healing and
 migrates in place.
 
 ## More
 
 - [`MASTER_SPEC.md`](./MASTER_SPEC.md). Full surface area and configuration model.
 - [`agent-coordination.md`](./agent-coordination.md). Native `.revealui` paths and `.revealui/workboard.md`
-- [`MASTER_PLAN.md`](./MASTER_PLAN.md) — status + roadmap
-- [`tier-capabilities.md`](./tier-capabilities.md) — T0/T1 (sandbox-drive) capabilities
-- [`rfc-launcher.md`](./rfc-launcher.md) — the `rfc` secure Claude launcher
-- [`WSL-QuickReference.md`](./WSL-QuickReference.md) + [`WSL-CheatSheet.txt`](./WSL-CheatSheet.txt) — WSL ops
+- [`MASTER_PLAN.md`](./MASTER_PLAN.md) - status + roadmap
+- [`tier-capabilities.md`](./tier-capabilities.md) - T0/T1 (sandbox-drive) capabilities
+- [`rfc-launcher.md`](./rfc-launcher.md) - the `rfc` secure Claude launcher
+- [`WSL-QuickReference.md`](./WSL-QuickReference.md) + [`WSL-CheatSheet.txt`](./WSL-CheatSheet.txt) - WSL ops

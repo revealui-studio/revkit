@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sandbox environment status — called by Get-WSLStatus from PowerShell
+# Sandbox environment status - called by Get-WSLStatus from PowerShell
 # Usage: wsl-status.sh [--json]
 
 JSON_MODE=0

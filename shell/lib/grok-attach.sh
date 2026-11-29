@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# grok-attach.sh — deploy Grok vendor attach points from RevKit + product manager.
+# grok-attach.sh - deploy Grok vendor attach points from RevKit + product manager.
 #
 # $GROK_HOME (default ~/.grok) is a vendor cache: auth, UI, hooks, stub AGENTS.md.
 # It is not a policy SSOT. Constitution lives in the product tree:
