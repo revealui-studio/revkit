@@ -2,12 +2,16 @@
 # revealui-mcp-smoke — fleet-owned; never prints secrets.
 # MCP initialization and discovery only; no tool execution or permission proof.
 # Exit: 0 discovery passed, 1 protocol/auth failure, 2 network/config error.
-# GNU timeout exits 124 or 137 on deadline. Cleanup may be skipped on termination;
+# timeout exits 124 or 137 on deadline. Cleanup may be skipped on termination;
 # abandoned sessions rely on the server TTL. Tokens remain private process data.
 set -euo pipefail
 command -v timeout >/dev/null || { echo "FAIL  timeout required" >&2; exit 2; }
 # Bound loader/vault lookup as well as HTTP, with forced group termination.
-exec timeout --kill-after=5s 60s bash -s -- "$(dirname "${BASH_SOURCE[0]}")" <<'SH_MCP'
+# timeout runs as a child, not via exec, so this shell can reap the whole
+# process group after a deadline. GNU timeout kills its group at --kill-after,
+# but uutils timeout (the coreutils default on newer Ubuntu) kills only its
+# direct child and would leave a TERM-ignoring vault child running.
+timeout --kill-after=5s 60s bash -s -- "$(dirname "${BASH_SOURCE[0]}")" <<'SH_MCP' &
 set -euo pipefail
 # Keep the supervised shell alive through TERM so timeout kills its entire group
 # after the grace period, including any vault child that ignores TERM.
@@ -184,3 +188,22 @@ if __name__ == "__main__":
         sys.exit(2)
 PY_MCP
 SH_MCP
+supervisor=$!
+# Forward interrupts to timeout so its own grace period and kill still apply.
+# shellcheck disable=SC2329 # invoked by the trap below
+_mcp_forward() { kill -TERM "$supervisor" 2>/dev/null || true; }
+trap _mcp_forward INT TERM HUP
+rc=0
+while :; do
+  rc=0
+  wait "$supervisor" || rc=$?
+  # A trapped signal interrupts wait while timeout is still running.
+  kill -0 "$supervisor" 2>/dev/null || break
+done
+trap - INT TERM HUP
+if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+  # timeout leads its own process group. Kill anything still in it, such as a
+  # vault child that ignored TERM and outlived timeout's direct child.
+  kill -KILL -- "-$supervisor" 2>/dev/null || true
+fi
+exit "$rc"

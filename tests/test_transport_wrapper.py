@@ -75,6 +75,13 @@ class TransportWrapperTests(unittest.TestCase):
         self.assertEqual(embedded, PROBE_SOURCE.read_bytes())
 
     def test_whole_wrapper_kills_sigterm_resistant_children(self):
+        # Event driven, not wall-clock driven. The resistant child writes a
+        # ready file only after it ignores TERM. The test then fires the
+        # deadline by signalling timeout, which handles an external TERM the
+        # same way as an expired deadline: TERM to the command, then KILL
+        # after --kill-after. The ceilings below are generous safety nets
+        # for a hung run, not timing assertions.
+        ceiling = 60
         real_timeout = shutil.which("timeout")
         self.assertIsNotNone(real_timeout)
         for phase in ("vault", "http"):
@@ -84,16 +91,24 @@ class TransportWrapperTests(unittest.TestCase):
                 (root / "lib").mkdir()
                 helper = root / "bin/revealui-mcp-smoke.sh"
                 shutil.copyfile(ROOT / "shell/bin/revealui-mcp-smoke.sh", helper)
-                # Test acceleration only. Check exact production deadline arguments.
+                timeout_pid_file = root / "timeout.pid"
+                ready_file = root / "child.ready"
+                # Check exact production deadline arguments. Keep the real
+                # grace kill short, and replace the 60s deadline with an
+                # explicit trigger from the test once the child is ready.
                 timer = root / "bin/timeout"
                 timer.write_text('#!/bin/bash\nset -eu\n'
                                  'test "$1" = --kill-after=5s\ntest "$2" = 60s\nshift 2\n'
-                                 f'exec {real_timeout} --kill-after=0.2s 0.2s "$@"\n')
+                                 'echo "$$" > "$TEST_TIMEOUT_PID.tmp"\n'
+                                 'mv "$TEST_TIMEOUT_PID.tmp" "$TEST_TIMEOUT_PID"\n'
+                                 f'exec {real_timeout} --kill-after=0.2s 3600s "$@"\n')
                 timer.chmod(0o755)
                 hang = root / "bin/hang"
                 hang.write_text('#!/usr/bin/python3\nimport signal,time,os\n'
                                 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-                                'open(os.environ["TEST_CHILD_PID"], "w").write(str(os.getpid()))\n'
+                                'ready = os.environ["TEST_CHILD_READY"]\n'
+                                'open(ready + ".tmp", "w").write(str(os.getpid()))\n'
+                                'os.replace(ready + ".tmp", ready)\n'
                                 'while True: time.sleep(0.1)\n')
                 hang.chmod(0o755)
                 loader = root / "lib/revealui-mcp-env.sh"
@@ -103,27 +118,53 @@ class TransportWrapperTests(unittest.TestCase):
                     loader.write_text('_revealui_mcp_env_load() { export REVEALUI_MCP_TOKEN=synthetic; }\n')
                     shutil.copyfile(hang, root / "bin/python3")
                     (root / "bin/python3").chmod(0o755)
-                started = time.monotonic()
-                pid_file = root / "child.pid"
                 process = subprocess.Popen(["bash", str(helper)],
                                            env={**os.environ, "PATH": str(root / "bin") + ":/usr/bin:/bin",
-                                                "TEST_CHILD_PID": str(pid_file)},
+                                                "TEST_CHILD_READY": str(ready_file),
+                                                "TEST_TIMEOUT_PID": str(timeout_pid_file)},
+                                           stdin=subprocess.DEVNULL,
                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                            start_new_session=True)
+                child_pid = timeout_pid = None
                 try:
-                    process.communicate(timeout=5)
+                    deadline = time.monotonic() + ceiling
+                    while not ready_file.exists():
+                        self.assertIsNone(process.poll(), "wrapper exited before the child was ready")
+                        self.assertLess(time.monotonic(), deadline, "resistant child never became ready")
+                        time.sleep(0.05)
+                    child_pid = int(ready_file.read_text())
+                    timeout_pid = int(timeout_pid_file.read_text())
+                    os.kill(timeout_pid, signal.SIGTERM)
+                    process.communicate(timeout=ceiling)
+                    self.assertIn(process.returncode, (137, -9))
+                    self.assertTrue(self._wait_dead(child_pid, ceiling),
+                                    "SIGTERM-resistant child survived the wrapper deadline")
                 finally:
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait(timeout=2)
-                self.assertIn(process.returncode, (137, -9))
-                self.assertLess(time.monotonic() - started, 3)
-                self.assertTrue(pid_file.exists(), "resistant child must actually start")
-                child_stat = Path("/proc") / pid_file.read_text() / "stat"
-                if child_stat.exists():
-                    self.assertIn(child_stat.read_text().split()[2], ("Z", "X"))
+                    for pgid in (process.pid, timeout_pid):
+                        if pgid:
+                            with contextlib.suppress(ProcessLookupError, PermissionError):
+                                os.killpg(pgid, signal.SIGKILL)
+                    if child_pid:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(child_pid, signal.SIGKILL)
+                    process.wait(timeout=ceiling)
+                    for stream in (process.stdout, process.stderr):
+                        if stream:
+                            stream.close()
+
+    @staticmethod
+    def _wait_dead(pid, ceiling):
+        stat = Path("/proc") / str(pid) / "stat"
+        deadline = time.monotonic() + ceiling
+        while time.monotonic() < deadline:
+            try:
+                state = stat.read_text().rsplit(")", 1)[1].split()[0]
+            except (FileNotFoundError, ProcessLookupError):
+                return True
+            if state in ("Z", "X"):
+                return True
+            time.sleep(0.05)
+        return False
 
 
 if __name__ == "__main__":
