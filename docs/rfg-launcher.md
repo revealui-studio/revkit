@@ -199,15 +199,47 @@ The installer reads only full remote-tracking refs (`refs/remotes/...`), so a
 local tag or branch named `origin/test` cannot shadow the reviewed ref.
 
 `bootstrap.sh` runs the check (step 1e) and prints the owner step, with the
-sha256 pin placeholder, on drift. It does not install the policy itself.
+sha256 pin placeholder, on drift. It does not install the policy itself. It
+stops with exit 1 when the check reports "enforced hooks inactive".
 
 The template also carries two enforced PreToolUse hooks, `nonukes` and
-`dirty-checkout-guard`. They run `/usr/local/lib/revkit/bin/node` on
-`/usr/local/lib/revkit/hooks/nonukes.js` and `dirty-checkout-guard.js`, and
+`dirty-checkout-guard`. Each runs `/usr/bin/env -i PATH=/usr/bin:/bin
+/usr/local/lib/revkit/bin/node /usr/local/lib/revkit/hooks/guard-runner.js`
+on `/usr/local/lib/revkit/hooks/nonukes.js` or `dirty-checkout-guard.js`, and
 from the root-owned `/etc/grok` layer the agent cannot disable them. The
-installer accepts exactly those two hooks and nothing else, and it installs
-only the policy file: put the scripts and node at those paths, root-owned and
-not writable by the agent account, before relying on the hooks. Until then a
-hook cannot run and lets the call through. `allow_managed_hooks_only = true`
-(only enforced hooks run) is a later step and is not set now; the installer
-refuses it until that step adds it on purpose.
+installer accepts exactly those two hooks, in exactly that form, and nothing
+else. `allow_managed_hooks_only = true` (only enforced hooks run) is a later
+step and is not set now; the installer refuses it until that step adds it on
+purpose.
+
+- `env -i` keeps the session environment (`NODE_OPTIONS`, `LD_PRELOAD`,
+  `ALLOW_DIRTY_CHECKOUT` and the rest) away from the hook. Without it, an
+  exported `NODE_OPTIONS=--require=<file>` turned a deny into an allow live.
+- `scripts/grok-hooks/guard-runner.js` runs the script as a child with an
+  8 second deadline and turns a crash, timeout, signal or unexpected exit code
+  into a deny (exit 2). Tests: `tests/test-grok-guard-runner.sh`.
+- Grok 1.0.44 does not run `/etc/grok` hooks; 1.0.92 does. `--check` exits 1
+  with "enforced hooks inactive" when the Grok on `PATH`, `~/.grok/bin/grok`
+  or the agent runtime's pinned grok (the newest
+  `/usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json`) is older
+  than 1.0.92, or when node, the runner or a script under
+  `/usr/local/lib/revkit` is missing, not a regular file, not root-owned,
+  group or world writable, or below a parent that is not root-owned or is
+  writable, up to `/`. Extra binaries: `--grok-bin <path>` (repeatable).
+
+Owner steps for the hooks (none of this runs from bootstrap):
+
+```bash
+# 1. Bind the agent runtime's grok to 1.0.92 or later through the runtime's
+#    accepted updater (root-managed state, not a revkit source change).
+# 2. Land dirty-checkout-guard.js on the hooks repo for review, then stage the
+#    reviewed nonukes.js, dirty-checkout-guard.js and revkit's
+#    scripts/grok-hooks/guard-runner.js in one directory.
+( cd <dir> && for f in guard-runner.js nonukes.js dirty-checkout-guard.js; do sha256sum "$f"; done ) | sha256sum
+# 3. Install a real node copy (not a symlink) and the scripts, root:root,
+#    node 0755 and scripts 0644 under 0755 directories. The manifest pin is required.
+sudo bash ~/tmp/install-grok-policy.sh --install-hooks --revcon "$REVEALFLEET_ROOT/revcon" \
+  --node "$(command -v node)" --hooks-src <dir> --expect-hooks-sha256 <reviewed manifest sha256>
+# 4. Check (no root): exit 0 only when the policy is in sync and the hooks are active.
+bash ~/tmp/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
+```

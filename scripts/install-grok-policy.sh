@@ -15,6 +15,18 @@
 #               --expect-sha256. Idempotent: a file already in sync is left
 #               alone.
 #   --print     print the validated source bytes and exit.
+#   --install-hooks
+#               install the enforced hook runtime: a real node binary (never a
+#               symlink) at /usr/local/lib/revkit/bin/node and guard-runner.js,
+#               nonukes.js, dirty-checkout-guard.js under
+#               /usr/local/lib/revkit/hooks/, all root-owned. Needs root,
+#               --node, --hooks-src and --expect-hooks-sha256.
+#
+# When the source carries the enforced [hooks], --check also exits 1 with
+# "enforced hooks inactive" when a Grok binary in use is older than 1.0.92
+# (PATH grok, ~/.grok/bin/grok, the agent runtime's bound grok, --grok-bin),
+# or when node, the runner or a script is missing, a symlink, not owned by
+# root, group or world writable, or under a parent directory that is.
 #
 # Options:
 #   --revcon DIR        revcon checkout (default: $REVEALFLEET_ROOT/revcon, then
@@ -30,6 +42,20 @@
 #                       and compare it with the merged blob before use.
 #   --replace-foreign   allow replacing an existing target that lacks the
 #                       managed-by marker (the old file is kept as .bak-<time>)
+#   --grok-bin PATH     also check this Grok binary's version (repeatable)
+#   --runtime-policy F  agent runtime policy JSON naming the bound grok
+#                       (default: newest /usr/local/lib/revkit/artifacts/*/
+#                       agent-runtime-policy.json)
+#   --node PATH         node binary to copy for --install-hooks (symlinks are
+#                       resolved; the copy is a regular file)
+#   --hooks-src DIR     directory with guard-runner.js, nonukes.js and
+#                       dirty-checkout-guard.js for --install-hooks
+#   --expect-hooks-sha256 HEX
+#                       sha256 of the hook manifest: the three lines
+#                       "<sha256>  <name>" for guard-runner.js, nonukes.js,
+#                       dirty-checkout-guard.js, in that order (sha256sum
+#                       format). Required for --install-hooks; checked by
+#                       --check when given.
 #
 # Owner step (WSL):
 #   bash scripts/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
@@ -38,7 +64,9 @@
 #
 # Test knobs (tests only): REVKIT_GROK_POLICY_ALLOW_NONROOT=1 lets --install
 # run without root against a --dest outside /etc and skips root ownership
-# checks (modes are still checked).
+# checks (modes are still checked). With it, --hook-root DIR moves the hook
+# runtime out of /usr/local/lib/revkit (parents above DIR are not walked),
+# and REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 checks only --grok-bin binaries.
 
 set -euo pipefail
 
@@ -52,6 +80,14 @@ DEST="/etc/grok/requirements.toml"
 EXPECT_SHA=""
 REPLACE_FOREIGN=0
 TEST_NONROOT="${REVKIT_GROK_POLICY_ALLOW_NONROOT:-0}"
+HOOK_ROOT=/usr/local/lib/revkit
+GROK_BINS=()
+RUNTIME_POLICY=""
+NODE_SRC=""
+HOOKS_SRC=""
+EXPECT_HOOKS_SHA=""
+MIN_GROK=1.0.92
+HOOK_FILES=(guard-runner.js nonukes.js dirty-checkout-guard.js)
 
 die() { printf 'install-grok-policy: %s\n' "$*" >&2; exit 2; }
 say() { printf '  %s\n' "$*"; }
@@ -68,7 +104,17 @@ while [ $# -gt 0 ]; do
     --dest) [ $# -ge 2 ] || die "--dest needs a value"; DEST="$2"; shift ;;
     --expect-sha256) [ $# -ge 2 ] || die "--expect-sha256 needs a value"; EXPECT_SHA="$2"; shift ;;
     --replace-foreign) REPLACE_FOREIGN=1 ;;
-    -h | --help) sed -n '2,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --install-hooks) MODE=install-hooks ;;
+    --grok-bin) [ $# -ge 2 ] || die "--grok-bin needs a value"; GROK_BINS+=("$2"); shift ;;
+    --runtime-policy) [ $# -ge 2 ] || die "--runtime-policy needs a value"; RUNTIME_POLICY="$2"; shift ;;
+    --node) [ $# -ge 2 ] || die "--node needs a value"; NODE_SRC="$2"; shift ;;
+    --hooks-src) [ $# -ge 2 ] || die "--hooks-src needs a value"; HOOKS_SRC="$2"; shift ;;
+    --expect-hooks-sha256) [ $# -ge 2 ] || die "--expect-hooks-sha256 needs a value"; EXPECT_HOOKS_SHA="$2"; shift ;;
+    --hook-root)
+      [ $# -ge 2 ] || die "--hook-root needs a value"
+      [ "$TEST_NONROOT" = "1" ] || die "--hook-root is a test knob (needs REVKIT_GROK_POLICY_ALLOW_NONROOT=1)"
+      HOOK_ROOT="$2"; shift ;;
+    -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
   shift
@@ -85,6 +131,19 @@ fi
 
 if [ -n "$EXPECT_SHA" ] && ! printf '%s' "$EXPECT_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
   die "--expect-sha256 must be 64 lowercase hex characters"
+fi
+if [ -n "$EXPECT_HOOKS_SHA" ] && ! printf '%s' "$EXPECT_HOOKS_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+  die "--expect-hooks-sha256 must be 64 lowercase hex characters"
+fi
+if [ "$TEST_NONROOT" = "1" ]; then
+  case "$(canon_path "$HOOK_ROOT")" in
+    /usr/local/lib/revkit | /usr/local/lib/revkit/*) [ "$MODE" = "install-hooks" ] && die "test knob set but --hook-root is the real hook root; refusing" ;;
+  esac
+fi
+if [ "$MODE" = "install-hooks" ]; then
+  [ -n "$NODE_SRC" ] || die "--install-hooks needs --node PATH"
+  [ -n "$HOOKS_SRC" ] || die "--install-hooks needs --hooks-src DIR"
+  [ -n "$EXPECT_HOOKS_SHA" ] || die "--install-hooks needs --expect-hooks-sha256 <reviewed sha256>"
 fi
 if [ "$MODE" = "install" ] && [ -z "$EXPECT_SHA" ]; then
   die "--install needs --expect-sha256 <reviewed sha256> (from the Security PASS line)"
@@ -174,16 +233,30 @@ except ModuleNotFoundError:
 with open(sys.argv[1], "rb") as fh:
     data = tomllib.load(fh)
 errors = []
-# The only hooks allowed: enforced from /etc/grok, root-owned node and scripts
-# under /usr/local/lib/revkit. Keep in step with revcon test/grok-policy.test.py.
+# The only hooks allowed: enforced from /etc/grok, run through /usr/bin/env -i
+# (no inherited NODE_OPTIONS, LD_PRELOAD or other environment), a root-owned
+# node and guard-runner.js, on root-owned scripts under /usr/local/lib/revkit.
+# Keep in step with revcon test/grok-policy.test.py.
 def hook(script):
     return {"matcher": "Bash|run_terminal_command", "hooks": [
-        {"type": "command", "command": "/usr/local/lib/revkit/bin/node",
-         "args": [f"/usr/local/lib/revkit/hooks/{script}"], "timeout": 10}]}
+        {"type": "command", "command": "/usr/bin/env",
+         "args": ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node",
+                  "/usr/local/lib/revkit/hooks/guard-runner.js",
+                  f"/usr/local/lib/revkit/hooks/{script}"],
+         "timeout": 10}]}
 ENFORCED_HOOKS = {"PreToolUse": [hook("nonukes.js"), hook("dirty-checkout-guard.js")]}
+def same(a, b):
+    # Equal values of the same types all the way down (10.0 is not 10).
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+    return a == b
 if "permission" not in data or not set(data) <= {"permission", "hooks"}:
     errors.append(f"top-level keys must be [permission] and optionally [hooks], got {sorted(data)}")
-if "hooks" in data and data["hooks"] != ENFORCED_HOOKS:
+if "hooks" in data and not same(data["hooks"], ENFORCED_HOOKS):
     errors.append("[hooks] may only hold the nonukes and dirty-checkout-guard PreToolUse hooks, exactly")
 perm = data.get("permission", {})
 if set(perm) != {"deny"}:
@@ -204,6 +277,194 @@ PY
     got="$(sha256_of "$SRC")"
     [ "$got" = "$EXPECT_SHA" ] || die "source sha256 $got does not match --expect-sha256 $EXPECT_SHA"
   fi
+}
+
+source_has_hooks() { grep -q '^\[\[hooks\.PreToolUse\]\]' "$SRC"; }
+
+# Version of a Grok binary ("grok 1.0.92 (...)"), empty when unreadable.
+grok_version() {
+  local out
+  out="$(timeout 15 "$1" --version 2>/dev/null | head -n 1)" || true
+  printf '%s' "$out" | sed -n 's/^grok \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'
+}
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
+
+# The grok binary the agent runtime binds launcher sessions to.
+runtime_grok() {
+  local f="$RUNTIME_POLICY"
+  if [ -z "$f" ]; then
+    [ "$TEST_NONROOT" = "1" ] && return 0
+    f="$(ls -t /usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json 2>/dev/null | head -n 1)" || true
+  fi
+  [ -n "$f" ] && [ -r "$f" ] || return 0
+  python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1]))["agents"]["grok"]["executable"])
+except Exception:
+    pass' "$f"
+}
+
+# Returns 0 when every Grok binary in use runs /etc/grok hooks (>= MIN_GROK).
+check_grok_versions() {
+  local bins=() b v rc=0 seen="" rt
+  if [ "$TEST_NONROOT" != "1" ] || [ "${REVKIT_GROK_POLICY_NO_DEFAULT_GROK:-0}" != "1" ]; then
+    b="$(command -v grok 2>/dev/null || true)"; [ -n "$b" ] && bins+=("$b")
+    [ -x "$HOME/.grok/bin/grok" ] && bins+=("$HOME/.grok/bin/grok")
+    rt="$(runtime_grok)"; [ -n "$rt" ] && bins+=("$rt")
+  elif [ -n "$RUNTIME_POLICY" ]; then
+    rt="$(runtime_grok)"; [ -n "$rt" ] && bins+=("$rt")
+  fi
+  bins+=(${GROK_BINS[@]+"${GROK_BINS[@]}"})
+  if [ "${#bins[@]}" -eq 0 ]; then
+    say "enforced hooks inactive: no Grok binary found to check"
+    return 1
+  fi
+  for b in "${bins[@]}"; do
+    case " $seen " in *" $b "*) continue ;; esac
+    seen="$seen $b"
+    v="$(grok_version "$b")"
+    if [ -z "$v" ]; then
+      say "enforced hooks inactive: cannot read the version of $b"
+      rc=1
+    elif version_ge "$v" "$MIN_GROK"; then
+      say "grok $v ok: $b"
+    else
+      say "enforced hooks inactive: $b is Grok $v, older than $MIN_GROK (it does not run /etc/grok hooks)"
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
+# A path the agent account must not be able to change: a regular file or
+# directory, not a symlink, owned by root, not group or world writable.
+check_owned() {
+  local p="$1" kind="$2" mode
+  [ -e "$p" ] || { say "enforced hooks inactive or unsafe: $p missing"; return 1; }
+  [ ! -L "$p" ] || { say "enforced hooks inactive or unsafe: $p is a symlink"; return 1; }
+  if [ "$kind" = dir ]; then
+    [ -d "$p" ] || { say "enforced hooks inactive or unsafe: $p is not a directory"; return 1; }
+  else
+    [ -f "$p" ] || { say "enforced hooks inactive or unsafe: $p is not a regular file"; return 1; }
+  fi
+  if [ "$TEST_NONROOT" != "1" ] && [ "$(stat_uid "$p")" != 0 ]; then
+    say "enforced hooks inactive or unsafe: $p is not owned by root"; return 1
+  fi
+  mode="$(stat_mode "$p")"
+  if [ $(( 8#$mode & 8#022 )) -ne 0 ]; then
+    say "enforced hooks inactive or unsafe: $p is group or world writable (mode $mode)"; return 1
+  fi
+  return 0
+}
+
+# Every parent directory from the file up to / (to the hook root in tests).
+check_parents() {
+  local d stop=/ rc=0
+  d="$(dirname "$1")"
+  [ "$TEST_NONROOT" = "1" ] && stop="$(dirname "$HOOK_ROOT")"
+  while :; do
+    [ "$d" = "$stop" ] && break
+    # / and merged-usr links such as /bin -> usr/bin are resolved by dirname
+    # of the real path, so walk the canonical path.
+    check_owned "$d" dir || rc=1
+    [ "$d" = / ] && break
+    d="$(dirname "$d")"
+  done
+  return "$rc"
+}
+
+# A system binary such as /usr/bin/env may be a symlink (merged usr, a
+# multicall coreutils). Follow every hop: each link must be root-owned in a
+# locked-down directory, and the final file must pass check_owned.
+check_system_bin() {
+  local p="$1" hops=0 t d
+  while [ -L "$p" ]; do
+    hops=$((hops + 1))
+    [ "$hops" -le 40 ] || { say "enforced hooks inactive or unsafe: $1 has too many symlink hops"; return 1; }
+    d="$(canon_path "$(dirname "$p")")"
+    if [ "$TEST_NONROOT" != "1" ] && [ "$(stat_uid "$p")" != 0 ]; then
+      say "enforced hooks inactive or unsafe: symlink $p is not owned by root"; return 1
+    fi
+    check_owned "$d" dir && check_parents "$d/x" || return 1
+    t="$(readlink -- "$p")" || { say "enforced hooks inactive or unsafe: cannot read link $p"; return 1; }
+    case "$t" in /*) p="$t" ;; *) p="$d/$t" ;; esac
+  done
+  p="$(canon_path "$p")"
+  check_owned "$p" file && check_parents "$p"
+}
+
+hook_manifest() {
+  local dir="$1" f
+  for f in "${HOOK_FILES[@]}"; do
+    printf '%s  %s\n' "$(sha256_of "$dir/$f")" "$f"
+  done
+}
+
+# Returns 0 when the hook runtime is present and safe.
+check_hook_runtime() {
+  local rc=0 f p node="$HOOK_ROOT/bin/node" envbin=/usr/bin/env
+  # Test knob only: point the env check at a fixture link.
+  [ "$TEST_NONROOT" = "1" ] && [ -n "${REVKIT_GROK_POLICY_ENV_BIN:-}" ] && envbin="$REVKIT_GROK_POLICY_ENV_BIN"
+  check_system_bin "$envbin" || rc=1
+  [ -x "$envbin" ] || { say "enforced hooks inactive or unsafe: $envbin is not executable"; rc=1; }
+  check_owned "$node" file && check_parents "$node" || rc=1
+  [ -x "$node" ] || { say "enforced hooks inactive or unsafe: $node is not executable"; rc=1; }
+  for f in "${HOOK_FILES[@]}"; do
+    p="$HOOK_ROOT/hooks/$f"
+    check_owned "$p" file && check_parents "$p" || rc=1
+  done
+  if [ "$rc" -eq 0 ]; then
+    say "hook runtime: node sha256 $(sha256_of "$node")"
+    local m
+    m="$(hook_manifest "$HOOK_ROOT/hooks" | sha256sum | awk '{print $1}')"
+    say "hook runtime: manifest sha256 $m"
+    if [ -n "$EXPECT_HOOKS_SHA" ] && [ "$m" != "$EXPECT_HOOKS_SHA" ]; then
+      say "enforced hooks inactive or unsafe: hook manifest $m does not match --expect-hooks-sha256 $EXPECT_HOOKS_SHA"
+      rc=1
+    fi
+  fi
+  return "$rc"
+}
+
+# Returns 0 when the enforced hooks will run (or the source has none).
+check_hooks_active() {
+  source_has_hooks || return 0
+  local rc=0
+  check_grok_versions || rc=1
+  check_hook_runtime || rc=1
+  return "$rc"
+}
+
+install_hooks() {
+  local real tmp f m dir="$HOOK_ROOT"
+  [ -d "$HOOKS_SRC" ] || die "--hooks-src not found: $HOOKS_SRC"
+  for f in "${HOOK_FILES[@]}"; do
+    [ -f "$HOOKS_SRC/$f" ] && [ ! -L "$HOOKS_SRC/$f" ] || die "$HOOKS_SRC/$f missing or a symlink"
+  done
+  m="$(hook_manifest "$HOOKS_SRC" | sha256sum | awk '{print $1}')"
+  [ "$m" = "$EXPECT_HOOKS_SHA" ] || die "hook manifest $m does not match --expect-hooks-sha256 $EXPECT_HOOKS_SHA"
+  real="$(readlink -f -- "$NODE_SRC" 2>/dev/null)" || die "--node not found: $NODE_SRC"
+  [ -f "$real" ] && [ -x "$real" ] || die "--node is not an executable file: $real"
+  [ "$(head -c 4 "$real" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || die "--node is not an ELF binary: $real"
+  if [ "$TEST_NONROOT" != "1" ] && [ "$(id -u)" -ne 0 ]; then
+    die "--install-hooks needs root. Run it with sudo."
+  fi
+  local own=()
+  [ "$TEST_NONROOT" = "1" ] || own=(-o 0 -g 0)
+  [ -d "$dir" ] || install -d -m 0755 ${own[@]+"${own[@]}"} "$dir"
+  install -d -m 0755 ${own[@]+"${own[@]}"} "$dir/bin" "$dir/hooks"
+  [ ! -L "$dir/bin/node" ] || rm -f -- "$dir/bin/node"
+  tmp="$(mktemp "$dir/bin/.node.XXXXXX")"
+  install -m 0755 ${own[@]+"${own[@]}"} "$real" "$tmp"
+  mv -f -- "$tmp" "$dir/bin/node"
+  say "copied node $real -> $dir/bin/node (sha256 $(sha256_of "$dir/bin/node"))"
+  for f in "${HOOK_FILES[@]}"; do
+    [ ! -L "$dir/hooks/$f" ] || rm -f -- "$dir/hooks/$f"
+    tmp="$(mktemp "$dir/hooks/.$f.XXXXXX")"
+    install -m 0644 ${own[@]+"${own[@]}"} "$HOOKS_SRC/$f" "$tmp"
+    mv -f -- "$tmp" "$dir/hooks/$f"
+    say "wrote $dir/hooks/$f"
+  done
 }
 
 # Returns 0 in sync, 1 drift; prints findings.
@@ -244,12 +505,32 @@ case "$MODE" in
     ;;
   check)
     echo "[grok-policy] check"
+    rc=0
     if check_target; then
       say "in sync"
+    else
+      say "not in sync. Owner step: sudo bash $0 --install${REVCON:+ --revcon $REVCON} --expect-sha256 <reviewed sha256>"
+      rc=1
+    fi
+    if source_has_hooks; then
+      echo "[grok-policy] enforced hooks"
+      if check_hooks_active; then
+        say "enforced hooks active"
+      else
+        say "enforced hooks inactive. Owner steps: run Grok $MIN_GROK or later everywhere (bind the agent runtime's grok to it too), and sudo bash $0 --install-hooks --node <node> --hooks-src <dir> --expect-hooks-sha256 <reviewed sha256>"
+        rc=1
+      fi
+    fi
+    exit "$rc"
+    ;;
+  install-hooks)
+    echo "[grok-policy] install-hooks"
+    install_hooks
+    if check_hook_runtime; then
+      say "hook runtime in place"
       exit 0
     fi
-    say "not in sync. Owner step: sudo bash $0 --install${REVCON:+ --revcon $REVCON} --expect-sha256 <reviewed sha256>"
-    exit 1
+    die "post-install hook runtime check failed"
     ;;
 esac
 

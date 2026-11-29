@@ -164,10 +164,10 @@ done
 # Hooks: exactly the two enforced revkit hooks are accepted, nothing else.
 HOOK_NN='[[hooks.PreToolUse]]
 matcher = "Bash|run_terminal_command"
-hooks = [{ type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/nonukes.js"], timeout = 10 }]'
+hooks = [{ type = "command", command = "/usr/bin/env", args = ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node", "/usr/local/lib/revkit/hooks/guard-runner.js", "/usr/local/lib/revkit/hooks/nonukes.js"], timeout = 10 }]'
 HOOK_DC='[[hooks.PreToolUse]]
 matcher = "Bash|run_terminal_command"
-hooks = [{ type = "command", command = "/usr/local/lib/revkit/bin/node", args = ["/usr/local/lib/revkit/hooks/dirty-checkout-guard.js"], timeout = 10 }]'
+hooks = [{ type = "command", command = "/usr/bin/env", args = ["-i", "PATH=/usr/bin:/bin", "/usr/local/lib/revkit/bin/node", "/usr/local/lib/revkit/hooks/guard-runner.js", "/usr/local/lib/revkit/hooks/dirty-checkout-guard.js"], timeout = 10 }]'
 PERM='[permission]
 deny = ["Bash(npm)"]'
 check_hooks() {
@@ -210,6 +210,113 @@ $HOOK_NN
 $HOOK_DC"
 check_hooks bad "hooks without [permission]" "$HOOK_NN
 $HOOK_DC"
+check_hooks bad "the round 4 hook without env -i" "$PERM
+[[hooks.PreToolUse]]
+matcher = \"Bash|run_terminal_command\"
+hooks = [{ type = \"command\", command = \"/usr/local/lib/revkit/bin/node\", args = [\"/usr/local/lib/revkit/hooks/nonukes.js\"], timeout = 10 }]
+$HOOK_DC"
+check_hooks bad "env -i without the runner" "$PERM
+${HOOK_NN/\"\/usr\/local\/lib\/revkit\/hooks\/guard-runner.js\", /}
+$HOOK_DC"
+check_hooks bad "a float timeout (10.0)" "$PERM
+${HOOK_NN/timeout = 10/timeout = 10.0}
+$HOOK_DC"
+check_hooks bad "an env map next to env -i" "$PERM
+${HOOK_NN/timeout = 10/timeout = 10, env = { NODE_OPTIONS = \"\" \}}
+$HOOK_DC"
+
+# Enforced hooks active: Grok version floor and the hook runtime chain.
+HR="$TMP/hookroot/revkit"
+mkdir -p "$TMP/bin"
+fake_grok() { printf '#!/bin/sh\necho "grok %s (test) [stable]"\n' "$2" > "$TMP/bin/$1"; chmod 755 "$TMP/bin/$1"; }
+fake_grok grok-new 1.0.92
+fake_grok grok-newer 1.1.3
+fake_grok grok-old 1.0.44
+printf '#!/bin/sh\necho nope\n' > "$TMP/bin/grok-bad"; chmod 755 "$TMP/bin/grok-bad"
+HS="$TMP/hooksrc"
+mkdir -p "$HS"
+cp "$ROOT/scripts/grok-hooks/guard-runner.js" "$HS/guard-runner.js"
+printf 'process.exit(0);\n' > "$HS/nonukes.js"
+printf 'process.exit(0);\n' > "$HS/dirty-checkout-guard.js"
+MANIFEST_SHA="$(for f in guard-runner.js nonukes.js dirty-checkout-guard.js; do printf '%s  %s\n' "$(sha256sum "$HS/$f" | awk '{print $1}')" "$f"; done | sha256sum | awk '{print $1}')"
+NODE_BIN="$(command -v node || true)"
+
+write_policy "$PERM
+$HOOK_NN
+$HOOK_DC"
+g commit -q -am hooked
+publish
+HOOKED_SHA="$(blob_sha HEAD)"
+hk() { REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 run --hook-root "$HR" "$@"; }
+
+out="$(hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && grep -q "enforced hooks inactive or unsafe: $HR/bin/node missing" <<<"$out" && pass "check: missing node fails (enforced hooks inactive)" || fail "missing node: rc=$rc $out"
+out="$(hk --install-hooks --hooks-src "$HS" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -q "needs --node" <<<"$out" && pass "install-hooks needs --node" || fail "need node: rc=$rc $out"
+out="$(hk --install-hooks --node /bin/sh --hooks-src "$HS" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -q "needs --expect-hooks-sha256" <<<"$out" && pass "install-hooks needs a manifest pin" || fail "need pin: rc=$rc $out"
+out="$(hk --install-hooks --node /bin/sh --hooks-src "$HS" --expect-hooks-sha256 "$(printf '0%.0s' $(seq 64))" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && [ ! -e "$HR/bin/node" ] && pass "install-hooks refuses a wrong manifest pin" || fail "bad pin: rc=$rc $out"
+printf 'not elf\n' > "$TMP/notnode"; chmod 755 "$TMP/notnode"
+out="$(hk --install-hooks --node "$TMP/notnode" --hooks-src "$HS" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -q "not an ELF" <<<"$out" && pass "install-hooks refuses a non-binary node" || fail "not elf: rc=$rc $out"
+out="$(REVKIT_GROK_POLICY_ALLOW_NONROOT=1 bash "$INSTALLER" --revcon "$REVCON" --hook-root /usr/local/lib/revkit --install-hooks --node /bin/sh --hooks-src "$HS" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && grep -q "refusing" <<<"$out" && pass "test knob refuses the real hook root" || fail "real root: rc=$rc $out"
+out="$(bash "$INSTALLER" --revcon "$REVCON" --hook-root "$HR" --check 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && pass "--hook-root needs the test knob" || fail "hook-root knob: rc=$rc $out"
+
+if [ -n "$NODE_BIN" ]; then
+  ln -sf "$NODE_BIN" "$TMP/node-link"
+  out="$(hk --install-hooks --node "$TMP/node-link" --hooks-src "$HS" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -f "$HR/bin/node" ] && [ ! -L "$HR/bin/node" ] && cmp -s "$HR/bin/node" "$(readlink -f "$NODE_BIN")" \
+    && pass "install-hooks copies the real node binary, not a symlink" || fail "install-hooks: rc=$rc $out"
+  [ "$(stat -c %a "$HR/bin/node")" = 755 ] && [ "$(stat -c %a "$HR/hooks/nonukes.js")" = 644 ] && pass "runtime modes 0755 node, 0644 scripts" || fail "runtime modes"
+  inst --dest "$DEST" >/dev/null 2>&1 || true
+  out="$(hk --install --expect-sha256 "$HOOKED_SHA" --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --grok-bin "$TMP/bin/grok-newer" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "enforced hooks active" <<<"$out" && pass "check: 1.0.92 and 1.1.3 with a safe runtime pass" || fail "active: rc=$rc $out"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --grok-bin "$TMP/bin/grok-old" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: $TMP/bin/grok-old is Grok 1.0.44" <<<"$out" && pass "check: a Grok 1.0.44 binary in use fails (enforced hooks inactive)" || fail "old grok: rc=$rc $out"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-bad" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "cannot read the version" <<<"$out" && pass "check: an unreadable Grok version fails" || fail "bad grok: rc=$rc $out"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "no Grok binary found" <<<"$out" && pass "check: no Grok binary fails" || fail "no grok: rc=$rc $out"
+  printf '{"agents":{"grok":{"executable":"%s"}}}\n' "$TMP/bin/grok-old" > "$TMP/rt.json"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --runtime-policy "$TMP/rt.json" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "grok-old is Grok 1.0.44" <<<"$out" && pass "check: the agent runtime's bound grok is checked" || fail "runtime grok: rc=$rc $out"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --expect-hooks-sha256 "$(printf 'a%.0s' $(seq 64))" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "does not match --expect-hooks-sha256" <<<"$out" && pass "check: a changed hook manifest fails" || fail "manifest drift: rc=$rc $out"
+  for bad in "chmod 775 $HR/hooks/nonukes.js|group or world writable" "chmod 757 $HR/hooks|group or world writable" \
+             "rm -f $HR/hooks/dirty-checkout-guard.js|dirty-checkout-guard.js missing" \
+             "rm -f $HR/hooks/guard-runner.js|guard-runner.js missing" \
+             "mv $HR/bin/node $HR/bin/node.real && ln -s $HR/bin/node.real $HR/bin/node|node is a symlink" \
+             "chmod 777 $HR|group or world writable"; do
+    act="${bad%%|*}"; want="${bad#*|}"
+    rm -rf "$HR.keep"; cp -a "$HR" "$HR.keep"
+    eval "$act"
+    out="$(hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+    [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive or unsafe:.*$want" <<<"$out" && pass "check flags: $act" || fail "chain $act: rc=$rc $out"
+    chmod -R u+w "$HR" 2>/dev/null; rm -rf "$HR"; mv "$HR.keep" "$HR"
+  done
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && pass "check passes again after each restore" || fail "restore: rc=$rc $out"
+  # /usr/bin/env may be a symlink (merged usr, multicall coreutils): each hop
+  # is followed, and an unsafe hop fails.
+  mkdir -p "$TMP/hookroot/sys" "$TMP/hookroot/bad"
+  ln -sf /usr/bin/env "$TMP/hookroot/sys/env"
+  out="$(REVKIT_GROK_POLICY_ENV_BIN="$TMP/hookroot/sys/env" hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && pass "check follows a symlinked env to a safe binary" || fail "env link: rc=$rc $out"
+  cp "$(readlink -f /usr/bin/env)" "$TMP/hookroot/bad/env"; chmod 777 "$TMP/hookroot/bad"
+  ln -sf ../bad/env "$TMP/hookroot/sys/env2"
+  out="$(REVKIT_GROK_POLICY_ENV_BIN="$TMP/hookroot/sys/env2" hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive or unsafe:.*bad is group or world writable" <<<"$out" \
+    && pass "check flags an env symlink into a writable directory" || fail "env bad link: rc=$rc $out"
+  chmod 755 "$TMP/hookroot/bad"
+else
+  echo "SKIP: node not found; runtime install and chain tests skipped"
+fi
+g reset -q --hard HEAD~1
+publish
 
 # Missing marker in source is rejected.
 printf '%s\n' '[permission]' 'deny = ["Bash(npm)"]' > "$REVCON/policy/grok/requirements.toml"

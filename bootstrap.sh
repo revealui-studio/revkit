@@ -317,6 +317,9 @@ fi
 # Machine-wide Grok Build policy (/etc/grok/requirements.toml). Bootstrap only
 # checks it. The owner installs it with sudo from the reviewed revcon ref, so
 # a policy change never rides along with an unrelated bootstrap run.
+# Bootstrap stops (exit 1) when the check reports the enforced hooks inactive:
+# a Grok binary older than 1.0.92 (it does not run /etc/grok hooks) or a hook
+# runtime file that is missing or not root-owned and locked down.
 echo "[1e] Checking machine-wide Grok policy (/etc/grok/requirements.toml)..."
 _gp_installer="$SCRIPT_DIR/scripts/install-grok-policy.sh"
 _gp_revcon=""
@@ -325,13 +328,20 @@ if [ ! -f "$_gp_installer" ]; then
   printf '  [skip] scripts/install-grok-policy.sh missing\n'
 elif [ -z "$_gp_revcon" ] || [ ! -d "$_gp_revcon" ]; then
   printf '  [skip] revcon checkout not found under the fleet root\n'
-elif bash "$_gp_installer" --check --revcon "$_gp_revcon"; then
-  :
+elif _gp_out="$(bash "$_gp_installer" --check --revcon "$_gp_revcon" 2>&1)"; then
+  printf '%s\n' "$_gp_out"
 else
+  printf '%s\n' "$_gp_out"
   printf '  Owner step: sudo bash %s --install --revcon %s --expect-sha256 <reviewed sha256>\n' "$_gp_installer" "$_gp_revcon"
   printf '  Take the sha256 from the Security PASS line and compare it with the merged blob first.\n'
+  case "$_gp_out" in
+    *"enforced hooks inactive"*)
+      printf '  enforced hooks inactive: stopping. Run Grok 1.0.92 or later everywhere and install the hook runtime (see above).\n' >&2
+      exit 1
+      ;;
+  esac
 fi
-unset _gp_installer _gp_revcon
+unset _gp_installer _gp_revcon _gp_out
 
 # ---------------------------------------------------------------------------
 # Step 2: Sudoers. WSL only (passwordless mount for sandbox drive)
