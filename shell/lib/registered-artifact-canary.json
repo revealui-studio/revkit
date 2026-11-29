@@ -1,0 +1,136 @@
+{
+  "argv": [
+    "--root",
+    "."
+  ],
+  "controlledFailure": {
+    "additionalAuthoredData": {
+      "failure-fixture/workflows/invalid-safety.yml": {
+        "bytes": 398,
+        "mode": 288,
+        "sha256": "2877534a4e76da9519455a2ddd0379f2886c038af9c73da4ae8504e3a1cb6053"
+      }
+    },
+    "argv": [
+      "--root",
+      "failure-fixture"
+    ],
+    "expectedExitCode": 1,
+    "expectedStderrSha256": "bf298844c3804e897693febae5980fb7f6281cd74769be7355fb7f5455334255",
+    "expectedStdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "expectedTaskStatus": "failed",
+    "requiresPositiveReleasedRootReceipt": true,
+    "taskDescription": "Verify that the workflow registry validator rejects the reviewed additional invalid-safety fixture, records a failed task outcome, and releases the original execution lease. Do not execute workflow steps."
+  },
+  "cwd": ".",
+  "descriptionSha256": "6721fdf6232b7eaaaae87710a654b7d73cac93cffc1df19491c92eca00f90d89",
+  "entrypoint": "scripts/workflow-validate.js",
+  "environment": {
+    "NODE_ENV": "test",
+    "TZ": "UTC"
+  },
+  "expectedCommit": "96765a6e375d57aa91d44450ccd44c1e71836398",
+  "expectedStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "expectedStdoutSha256": "a11a8e5f8b40f838cbe3b1dfac94e7a0b8c1da3ae00333539492f7563affd6d6",
+  "files": {
+    "scripts/cleanup-session.js": {
+      "bytes": 30789,
+      "mode": 288,
+      "sha256": "6db1f339a38d794c4e1658aad784514cd0f85513047ad5170d81cb0c99715132"
+    },
+    "scripts/initiatives-discussions.js": {
+      "bytes": 12504,
+      "mode": 288,
+      "sha256": "84064bc8562d4ad02f65d2e14a3898e7b22c1db6e4b32139aa0c10dc340def63"
+    },
+    "scripts/initiatives-github-mirror.js": {
+      "bytes": 35250,
+      "mode": 288,
+      "sha256": "189b828d822a0a96d29bb82fb6295060bf711b53c1e49054ff7d2faaa81fdce3"
+    },
+    "scripts/jv-sync-test.js": {
+      "bytes": 18471,
+      "mode": 288,
+      "sha256": "5a009c68400aa9e903e552af68370d735f98c3f895fbf0611f2640628fff0eae"
+    },
+    "scripts/master-handoff-regen.js": {
+      "bytes": 18418,
+      "mode": 288,
+      "sha256": "846f582251a7c7cd187c845440cf3d1fbfaa562f83754481df11e5dceee332ba"
+    },
+    "scripts/multi-session-inventory.js": {
+      "bytes": 16779,
+      "mode": 288,
+      "sha256": "7d783af4f314896eefcadbf1c47cde62516b6e0e6a6a61ac68f593e03c361c2b"
+    },
+    "scripts/prepare-for-exit.js": {
+      "bytes": 13843,
+      "mode": 288,
+      "sha256": "40db058ee2fc67d468cf34ad632b1ae9b0eb186ff678e863f47df22586eb709d"
+    },
+    "scripts/tracker.js": {
+      "bytes": 14817,
+      "mode": 288,
+      "sha256": "1017e54dbff2841c15c90f278f63db290f5c447fe1d4401ce4ab2dd78f9cfeac"
+    },
+    "scripts/workboard-sweep.js": {
+      "bytes": 42263,
+      "mode": 288,
+      "sha256": "ce8feda41b5ecab470f400dd6e4866643cd6d17795d1278f055ca842ef30e445"
+    },
+    "scripts/workflow-validate.js": {
+      "bytes": 18894,
+      "mode": 288,
+      "sha256": "dae23a8058f7e58c666b0ebbd2554c22f8299e93ff41feb511e7aa75fe6925ba"
+    },
+    "workflows/cleanup-session.yml": {
+      "bytes": 912,
+      "mode": 288,
+      "sha256": "4ea8701df79cd2b67025b0ee3757b5013f7507e5becdcfdff7fb2e7548c487c3"
+    },
+    "workflows/initiatives-discussions-dry.yml": {
+      "bytes": 517,
+      "mode": 288,
+      "sha256": "c24f545fd3a5e361453caa9ecb1ffe687998cd261df9810b988ef6ef201bbc8d"
+    },
+    "workflows/initiatives-mirror-dry.yml": {
+      "bytes": 569,
+      "mode": 288,
+      "sha256": "3c967d0123798bb14b1eccac6b1e22ed61eca3d6e7c9fa241b59eb14a3928601"
+    },
+    "workflows/master-handoff-regen.yml": {
+      "bytes": 372,
+      "mode": 288,
+      "sha256": "28a9134d14cc780bb44e26bd88723eecb5728482e92c27cfefbeef621d72ee57"
+    },
+    "workflows/multi-session-handoff.yml": {
+      "bytes": 952,
+      "mode": 288,
+      "sha256": "a94d80cb07bc1702a379748dca40b2b642e18ff43e33ddfb64518ffe01d5f807"
+    },
+    "workflows/prepare-for-exit.yml": {
+      "bytes": 538,
+      "mode": 288,
+      "sha256": "413e4598b4511e0235dc3626f0c06e1fc566fb283dcf3b50403b56ca66746a74"
+    },
+    "workflows/sync-jv-test.yml": {
+      "bytes": 876,
+      "mode": 288,
+      "sha256": "fe9cc24d9b73e81bb856f83f53b467f0edd9b54ef8d34db8f861183c02bd8698"
+    },
+    "workflows/tracker-next.yml": {
+      "bytes": 422,
+      "mode": 288,
+      "sha256": "2285f34ca66d06fbfada1db73d3b053556d4a6aac8952b1263dbc426569a9a52"
+    },
+    "workflows/workboard-sweep.yml": {
+      "bytes": 523,
+      "mode": 288,
+      "sha256": "1a9f2f0e6e867a0c1a7a7dea6083429a245cd07ddd8480f153aba7fbefb6fb55"
+    }
+  },
+  "kind": "registered-readonly-workflow-canary",
+  "repository": "{{planning-repository}}",
+  "schema": 1,
+  "taskDescription": "Validate the maintained RevealFleet workflow registry for INIT-005 (operational-workflow-layer) at {{planning-repository}}@96765a6e375d57aa91d44450ccd44c1e71836398. Run node scripts/workflow-validate.js --root . in an isolated read-only checkout and report the nine workflow files validation result. Do not execute workflow steps."
+}

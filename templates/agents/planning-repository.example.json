@@ -1,0 +1,5 @@
+{
+  "checkout": "<planning-checkout>",
+  "repository": "<Owner>/<planning-repository>",
+  "schema": 1
+}
