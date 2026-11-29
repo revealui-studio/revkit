@@ -60,20 +60,19 @@ integration branch (`test` or `main`) is not left behind origin. That
 script never switches the current branch. SessionStart (Claude + Grok)
 runs the same tool across the fleet.
 
-Before that sync, before MCP load, and before `exec grok` (including
-`rfg open`), `rfg` runs an audit-storm preflight. Leftover home-wide
-`du` and audit `find` processes wedge WSL disk I/O and hang the launch.
-The preflight signals only known orphan patterns older than
-`RFG_STORM_MIN_AGE_SEC` (default 120 seconds). A process already in
-uninterruptible disk sleep is included at that same age when its cmdline
-is one of those patterns, any `du -sh`, or a relative `find .`. rfg and
-grok are not signaled. The sweeper also skips any process whose ancestor
+Audit-storm cleanup does not run inside `rfg`. A launcher runs after the
+kernel principal boundary as the agent principal, so it must not signal
+other processes or run fleet-selected scripts. The root timer
+`revealfleet-audit-storm-sweep@<operator>.timer` (units in `shell/config/systemd/`,
+owner install in `docs/native-runtime-owner-steps.md`) runs the
+root-installed `/usr/local/lib/revkit/kill-audit-storms.sh` on a schedule.
+Leftover home-wide `du` and audit `find` processes wedge WSL disk I/O; the
+sweeper signals only known orphan patterns older than
+`AUDIT_STORM_MIN_AGE_SEC` (default 600). It skips any process whose ancestor
 chain, including itself, contains codex, rfx, grok, rfg, rfc, claude, or
-cursor-agent. A `find` or `du` started inside a live agent session is left
-alone. Only orphaned storms are cleared. If a matching process is still in disk sleep
-afterward, `rfg` warns on stderr and continues.
-Skip with `RFG_STORM_PREFLIGHT_SKIP=1`. Run `kill-audit-storms` alone to
-sweep with `AUDIT_STORM_MIN_AGE_SEC` (default 600).
+cursor-agent. Only orphaned storms are cleared. Run `kill-audit-storms` by
+hand for an immediate sweep, or `rfg-storm-preflight.sh` for the 120 second
+pre-launch variant.
 
 # Rift-inspired isolation (runtime ports + claim registry)
 rfg open revealui ves-fo-managed --claim marketing/ves-fo-managed
@@ -166,6 +165,5 @@ Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data pl
 | `REVEALUI_WT_ENV_DIR` | `$HOME/.local/share/revealui/worktree-env` |
 | `RFG_CLAIM_FORCE=1` | steal an active claim |
 | `RFG_CLAIM_AGENT` | agent label written into claim JSON |
-| `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit du/find storms before launch |
-| `RFG_STORM_MIN_AGE_SEC` | preflight min age in seconds (default 120) |
+| `RFG_STORM_MIN_AGE_SEC` | manual preflight min age in seconds (default 120) |
 | `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms` min age in seconds (default 600) |

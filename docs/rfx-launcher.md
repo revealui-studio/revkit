@@ -2,7 +2,7 @@
 
 `rfx` starts an OpenAI Codex CLI session rooted in a RevealFleet repo. It is
 the Codex counterpart of `rfg` (Grok) and `rfc` (Claude). Fleet root, worktree
-env, storm preflight, and Level 1 RevealUI MCP env match `rfg`.
+env, and Level 1 RevealUI MCP env match `rfg`.
 
 `rfx` does not auto-continue a previous session. Resume explicitly:
 
@@ -45,9 +45,9 @@ It never prints `REVEALUI_MCP_TOKEN`.
 
 ## Audit-storm sweeper
 
-Before a real launch, `rfx` runs the same preflight as `rfg`
-(`shell/lib/rfg-storm-preflight.sh`, which calls `shell/lib/kill-audit-storms.sh`).
-`--dry-run` prints the plan and does not run the sweeper.
+`rfx` does not run the sweeper. The root timer
+`revealfleet-audit-storm-sweep@<operator>.timer` runs `shell/lib/kill-audit-storms.sh`
+from its root-installed copy (see `docs/rfg-launcher.md`).
 
 The sweeper clears leftover home-wide `du` and audit `find` processes that
 wedge WSL disk I/O. It skips any process whose ancestor chain, including the
@@ -59,9 +59,9 @@ Names are matched on the basename of `comm`, argv[0], and argv[1] (so
 `bash rfx.sh` and `node .../cursor-agent` count). A `find` or `du` started
 inside a live agent session is left alone. Only orphaned storms are cleared.
 
-Skip the preflight with `RFG_STORM_PREFLIGHT_SKIP=1`. Standalone
+Standalone
 `kill-audit-storms` uses `AUDIT_STORM_MIN_AGE_SEC` (default 600). The
-preflight uses `RFG_STORM_MIN_AGE_SEC` (default 120).
+manual preflight uses `RFG_STORM_MIN_AGE_SEC` (default 120).
 
 ## Install
 
@@ -89,4 +89,4 @@ cd ~/revealfleet/revkit && bash bootstrap.sh
 | `RFX_DRY_RUN=1` | same as `--dry-run` |
 | `RFG_WORKTREE_REF` | force the worktree base ref (`rfx open`) |
 | `RFG_WORKTREE_REF_SKIP=1` | allow Codex `--worktree` off a non-integration HEAD |
-| `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit storms before `rfg` launch (the preflight script) |
+| `RFG_STORM_PREFLIGHT_SKIP=1` | skip the manual preflight script |
