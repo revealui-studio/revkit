@@ -1,6 +1,6 @@
 #!/bin/bash
 # RevealUI WSL Boot Optimization
-# Idempotent — safe to re-run after config changes.
+# Idempotent: safe to re-run after config changes.
 #
 # Usage (from WSL):
 #   sudo bash /mnt/e/professional/.revealui/shell/setup-wsl-boot.sh

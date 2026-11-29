@@ -59,6 +59,9 @@ never a checkout entry point:
    sudo sha256sum /root/revkit-reviewed-bootstrap.sh   # must equal the reviewed bootstrap.sh sha256
    ```
 
+   This compare is mandatory. Stop on any mismatch and do not run the staged
+   file.
+
 3. Plan the binding from the reviewed source:
 
    ```bash
@@ -109,6 +112,10 @@ the checkout (`--agent-runtime-prepare-plan`, `--agent-runtime-prepare`,
 of `bootstrap.sh` and the broker is `root:root`, not group or other writable,
 and not a symlink. Operator runs (the operator-side `prepare-plan`) are
 unaffected.
+
+That root source check runs inside the file it protects, so it cannot detect
+a tampered `bootstrap.sh`. The owner digest compare below (and in section 2)
+is the control and is mandatory: never skip it, and stop on any mismatch.
 
 Preferred: use the digest-pinned `--agent-runtime-reviewed` intake from
 section 2, which checks the owner-supplied manifest and broker sha256 before
