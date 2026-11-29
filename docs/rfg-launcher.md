@@ -21,7 +21,7 @@ No manual `eval`, no home-directory scripts as source of truth.
 | Secret | **RevVault** | `revealui/dev/mcp/cli-token` |
 | Global Grok prefs | User home | `~/.grok/config.toml` (permissions/UI only) |
 | Grok HOME stub | **RevKit `rfg` / bootstrap** | Copies `shell/grok-home/AGENTS.md` onto `$GROK_HOME`. No prose rules in HOME. |
-| Grok vendor hooks | **RevKit `rfg` / bootstrap** | Copies `<repo>/.revealui/adapters/grok/hooks/*.json` onto `$GROK_HOME/hooks`. Mechanical deny. |
+| Grok vendor hooks | **RevKit `rfg` / bootstrap** | Copies `<repo>/.revealui/adapters/grok/hooks/*.json` onto `$GROK_HOME/hooks`. Guardrail, not a control: the agent account can write its own `$GROK_HOME`. Only the root-owned `/etc/grok` policy is enforced (see Machine-wide Grok policy). |
 | Audit-storm sweeper | **RevKit** | `shell/lib/kill-audit-storms.sh` and `shell/lib/rfg-storm-preflight.sh`. Bootstrap installs both under the matched lib prefix (`/usr/local/lib/revkit/` on Linux/WSL) and a PATH wrapper `kill-audit-storms`. |
 | Product Grok constitution | **Repo** | `<repo>/.grok/rules/` (harnesses materialize). Loaded when cwd is the product. |
 
