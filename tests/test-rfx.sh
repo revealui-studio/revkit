@@ -29,7 +29,8 @@ else
   fail "bash -n failed"
 fi
 
-help="$(bash "$RFX" --help 2>&1)" || true
+# The checkout launcher is denied before --help; read the usage header from source.
+help="$(cat "$RFX")"
 for needle in \
   'rfx revealui' \
   'rfx --dry-run' \
@@ -51,15 +52,26 @@ else
   fail "help should say resume is explicit"
 fi
 
-# Same three lib locations rfg uses: source tree, matched install prefix, REVEALUI_ROOT.
-for needle in '/../lib/' '/lib/revkit/' '/shell/lib/'; do
+# Same lib locations rfg uses: source tree and matched install prefix.
+# No environment-selected (REVEALUI_ROOT) candidate after the boundary.
+for needle in '/../lib/' '/lib/revkit/'; do
   if grep -F "$needle" "$RFX" >/dev/null && grep -F "$needle" "$RFG" >/dev/null; then
     pass "lib lookup shared with rfg: $needle"
   else
     fail "lib lookup differs from rfg: $needle"
   fi
 done
-for lib in fleet-root.sh revealui-mcp-env.sh worktree-env.sh revkit-mode.sh rfg-storm-preflight.sh; do
+if grep -F "REVEALUI_ROOT" "$RFX" >/dev/null; then
+  fail "rfx still selects code from REVEALUI_ROOT"
+else
+  pass "rfx has no REVEALUI_ROOT candidate"
+fi
+if grep -F "rfg-storm-preflight.sh" "$RFX" >/dev/null; then
+  fail "rfx still runs the storm preflight in-launcher"
+else
+  pass "rfx leaves storm cleanup to the root sweeper timer"
+fi
+for lib in fleet-root.sh revealui-mcp-env.sh worktree-env.sh revkit-mode.sh; do
   if grep -F "$lib" "$RFX" >/dev/null; then
     pass "rfx references $lib"
   else
@@ -149,59 +161,18 @@ export REVEALFLEET_ROOT="$TMP/fleet"
 export REVEALUI_MCP_ENV_SKIP=1
 unset REVEALUI_MCP_TOKEN || true
 
-echo "--- dry-run does not exec codex ---"
-cd "$TMP/fleet"
-dry_out="$(bash "$RFX" --dry-run revealui -- --search "triage" 2>"$TMP/dry.err")" && dry_rc=0 || dry_rc=$?
-dry_err="$(cat "$TMP/dry.err")"
-dry_log="$(cat "$CODEX_LOG")"
-if [ "$dry_rc" -eq 0 ] && [[ "$dry_out" == *"rfx dry-run"* ]] \
-  && [[ "$dry_out" == *"exec:"* ]] && [[ "$dry_out" == *"--search"* ]] \
-  && [[ "$dry_out" != *"CODEX_LAUNCHED"* ]] && [[ "$dry_err" != *"CODEX_LAUNCHED"* ]] \
-  && [ "$(grep -c . "$CODEX_LOG")" -eq 1 ] && [[ "$dry_log" == *"--version"* ]]; then
-  pass "dry-run prints the plan and only probes codex --version"
-else
-  fail "dry-run: rc=$dry_rc out=$dry_out err=$dry_err log=$dry_log"
-fi
-if [[ "$dry_out" == *"storm preflight: would run"* ]]; then
-  pass "dry-run does not execute the sweeper"
-else
-  fail "dry-run should name the preflight without running it: $dry_out"
-fi
-
-: >"$CODEX_LOG"
-cd "$TMP/fleet"
-open_out="$(bash "$RFX" --dry-run open revealui my-label 2>"$TMP/open.err")" && open_rc=0 || open_rc=$?
-open_err="$(cat "$TMP/open.err")"
-if [ "$open_rc" -eq 0 ] && [[ "$open_out" == *"worktree:"* ]] \
-  && [[ "$open_out" == *"my-label"* ]] && [ ! -d "$TMP/fleet/.wt/my-label" ] \
-  && [[ "$open_out" != *"CODEX_LAUNCHED"* ]]; then
-  pass "rfx open --dry-run plans a worktree and does not create it"
-else
-  fail "open dry-run: rc=$open_rc out=$open_out err=$open_err"
-fi
-
-: >"$CODEX_LOG"
-cd "$TMP/fleet"
-resume_out="$(bash "$RFX" --dry-run -- resume --last 2>"$TMP/resume.err")" && resume_rc=0 || resume_rc=$?
-if [ "$resume_rc" -eq 0 ] && [[ "$resume_out" == *"resume"* ]] \
-  && [[ "$resume_out" == *"--last"* ]] && [[ "$resume_out" != *"CODEX_LAUNCHED"* ]]; then
-  pass "rfx -- resume --last stays a dry-run plan"
-else
-  fail "resume dry-run: rc=$resume_rc out=$resume_out"
-fi
-
-echo "--- rfx env does not print the token ---"
-unset REVEALUI_MCP_ENV_SKIP || true
-env_out="$(bash "$RFX" env 2>"$TMP/env.err")" && env_rc=0 || env_rc=$?
-env_err="$(cat "$TMP/env.err")"
-env_all="$env_out"$'\n'"$env_err"
-if [ "$env_rc" -eq 0 ] && [[ "$env_all" != *"$FAKE_TOKEN"* ]] \
-  && [[ "$env_out" == *"REVEALUI_MCP_URL="* ]] \
-  && [[ "$env_all" != *"REVEALUI_MCP_TOKEN="* ]]; then
-  pass "rfx env prints the URL and not the token"
-else
-  fail "rfx env: rc=$env_rc out=$env_out err=$env_err"
-fi
+echo "--- Denial path: checkout rfx is refused at the principal boundary ---"
+# Below-guard behavior is covered by the library tests and the
+# root-provisioned CI job; a checkout launcher must stop at the boundary.
+. "$ROOT/tests/lib/launcher-denial.sh"
+launcher_denial_setup
+trap "launcher_denial_cleanup; rm -rf \"$TMP\"" EXIT
+assert_launcher_denied "rfx --dry-run" "$RFX" --dry-run revealui -- --search triage
+assert_launcher_denied "rfx --dry-run open" "$RFX" --dry-run open revealui my-label
+assert_launcher_denied "rfx --dry-run resume" "$RFX" --dry-run -- resume --last
+assert_launcher_denied "rfx env" "$RFX" env
+LD_PRESET_TOKEN="$FAKE_TOKEN" assert_launcher_denied "rfx env with pre-set token" "$RFX" env
+assert_launcher_denied "rfx revealui" "$RFX" revealui
 
 echo
 echo "PASS=$PASS FAIL=$FAIL"

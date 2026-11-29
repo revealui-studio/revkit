@@ -348,16 +348,20 @@ fi
 
 mkdir -p "$TMP/isolated-bin"
 for launcher in rfg rfc; do
+  if grep -q "_load_fleet_root_lib" "$ROOT/shell/bin/$launcher.sh" \
+    && grep -q "fleet-root.sh is missing" "$ROOT/shell/bin/$launcher.sh"; then
+    pass "$launcher requires the shared root resolver (source)"
+  else
+    fail "$launcher lost the shared root resolver"
+  fi
+  # A launcher copied away from the runtime has no broker: denied first.
   cp "$ROOT/shell/bin/$launcher.sh" "$TMP/isolated-bin/$launcher"
   launcher_rc=0
-  launcher_out="$(
-    unset REVEALUI_ROOT
-    bash "$TMP/isolated-bin/$launcher" env 2>&1
-  )" || launcher_rc=$?
-  if [ "$launcher_rc" -eq 1 ] && [[ "$launcher_out" == *"fleet-root.sh is missing"* ]]; then
-    pass "$launcher requires the shared root resolver"
+  launcher_out="$(bash "$TMP/isolated-bin/$launcher" env 2>&1 </dev/null)" || launcher_rc=$?
+  if [ "$launcher_rc" -eq 1 ] && [[ "$launcher_out" == *"revealfleet_agent_runtime_denied"* ]]; then
+    pass "$launcher without the runtime broker is denied"
   else
-    fail "$launcher used a parallel resolver: rc=$launcher_rc output=$launcher_out"
+    fail "$launcher without broker: rc=$launcher_rc output=$launcher_out"
   fi
 done
 

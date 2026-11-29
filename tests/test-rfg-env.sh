@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-rfg-env.sh — rfg env must never emit REVEALUI_MCP_TOKEN (stdout or stderr).
+# test-rfg-env.sh: rfg env must never emit REVEALUI_MCP_TOKEN (stdout or stderr).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,61 +39,16 @@ echo "=== test-rfg-env.sh ==="
 echo "Source:   $RFG"
 echo ""
 
-echo "--- Behavioral: rfg env with stubbed vault ---"
+echo "--- Denial path: checkout rfg is refused at the principal boundary ---"
 
-errfile="$TMP/err"
-out="$(bash "$RFG" env 2>"$errfile")" && rc=0 || rc=$?
-err="$(cat "$errfile")"
-
-if [ "$rc" -eq 0 ]; then
-  pass "rfg env exits 0 when vault returns a valid token"
-else
-  fail "rfg env exit $rc stderr=$err"
-fi
-
-combined="$out"$'\n'"$err"
-if [[ "$combined" == *"$FAKE_TOKEN"* ]]; then
-  fail "rfg env emitted the token on stdout or stderr"
-else
-  pass "rfg env does not emit the token on stdout or stderr"
-fi
-
-if [[ "$combined" == *rvui_dev_* ]]; then
-  fail "rfg env emitted a device-token prefix"
-else
-  pass "rfg env does not emit a device-token prefix"
-fi
-
-if [[ "$out" == *"REVEALUI_MCP_TOKEN="* ]] || [[ "$err" == *"REVEALUI_MCP_TOKEN="* ]]; then
-  fail "rfg env printed a REVEALUI_MCP_TOKEN= assignment"
-else
-  pass "rfg env does not print REVEALUI_MCP_TOKEN="
-fi
-
-if [[ "$out" == *"REVEALUI_MCP_URL="* ]]; then
-  pass "rfg env still prints non-secret REVEALUI_MCP_URL"
-else
-  fail "rfg env should still print REVEALUI_MCP_URL"
-fi
-
-if [[ "$out" == *"REVEALUI_MCP_TOKEN_VAULT_PATH="* ]]; then
-  pass "rfg env still prints non-secret vault path"
-else
-  fail "rfg env should still print REVEALUI_MCP_TOKEN_VAULT_PATH"
-fi
-
-echo ""
-echo "--- Pre-set token in the parent env must not leak ---"
-
-export REVEALUI_MCP_TOKEN="$FAKE_TOKEN"
-out2="$(bash "$RFG" env 2>"$TMP/err2")" && rc2=0 || rc2=$?
-err2="$(cat "$TMP/err2")"
-unset REVEALUI_MCP_TOKEN
-if [ "$rc2" -eq 0 ] && [[ "$out2"$'\n'"$err2" != *"$FAKE_TOKEN"* ]]; then
-  pass "pre-set REVEALUI_MCP_TOKEN is not printed"
-else
-  fail "pre-set token leaked or env failed (exit=$rc2)"
-fi
+# Below-guard behavior (MCP env, vault lookup) is covered by the library
+# tests and the root-provisioned CI job; a checkout launcher must stop here.
+. "$ROOT/tests/lib/launcher-denial.sh"
+launcher_denial_setup
+trap "launcher_denial_cleanup; rm -rf \"$TMP\"" EXIT
+assert_launcher_denied "rfg env" "$RFG" env
+LD_PRESET_TOKEN="$FAKE_TOKEN" assert_launcher_denied "rfg env with pre-set token" "$RFG" env
+assert_launcher_denied "rfg (no args)" "$RFG"
 
 echo ""
 echo "--- Static: no token-print / no eval-the-token teaching ---"

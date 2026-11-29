@@ -194,75 +194,21 @@ else
   pass "rfg.sh has no home cp recipe"
 fi
 
-echo "--- Behavioral: rfg.sh fleet-root session + product attach ---"
+echo "--- Denial path: checkout rfg is refused before any hook attach ---"
 RFG="$ROOT/shell/bin/rfg.sh"
-mkdir -p "$FLEET/revealui/.revealui/adapters/grok/hooks" "$TMP/bin"
-cp "$SRC/.revealui/adapters/grok/hooks/"*.json "$FLEET/revealui/.revealui/adapters/grok/hooks/"
-cat >"$TMP/bin/grok" <<'EOF'
-#!/usr/bin/env bash
-printf 'GROK_STUB cwd=%s\n' "$(pwd)"
-exit 0
-EOF
-chmod +x "$TMP/bin/grok"
-export PATH="$TMP/bin:/usr/bin:/bin"
-export REVEALUI_MCP_ENV_SKIP=1
-unset REVEALUI_ROOT || true
-export REVEALFLEET_ROOT="$FLEET"
-
-cd "$FLEET"
-out="$(bash "$RFG" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ] && [[ "$out" == *"GROK_STUB cwd="*"$(basename "$FLEET")"* || "$out" == *"GROK_STUB cwd=$FLEET"* ]]; then
-  pass "rfg with no args at fleet root starts a session"
+# Below-guard behavior is covered by the library tests and the
+# root-provisioned CI job; a checkout launcher must stop at the boundary.
+. "$ROOT/tests/lib/launcher-denial.sh"
+launcher_denial_setup
+trap "launcher_denial_cleanup; rm -rf \"$TMP\"" EXIT
+assert_launcher_denied "rfg fleet-root no-arg" "$RFG"
+assert_launcher_denied "rfg ." "$RFG" .
+assert_launcher_denied "rfg .." "$RFG" ..
+assert_launcher_denied "rfg revealui" "$RFG" revealui
+if [ -z "$(ls -A "$LD_TMP/home/.grok")" ]; then
+  pass "no Grok hooks or AGENTS.md deployed before the boundary"
 else
-  fail "rfg fleet-root no-arg: rc=$rc out=$out"
-fi
-
-cd "$FLEET"
-out="$(bash "$RFG" . 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ] && [[ "$out" == *"GROK_STUB cwd="* ]]; then
-  pass "rfg . at fleet root starts a session"
-else
-  fail "rfg . fleet-root: rc=$rc out=$out"
-fi
-
-cd "$FLEET/revealui"
-out="$(bash "$RFG" . 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ] && [[ "$out" == *"GROK_STUB cwd="*revealui ]]; then
-  pass "rfg . in product stays in product"
-else
-  fail "rfg . product: rc=$rc out=$out"
-fi
-
-cd "$FLEET"
-out="$(bash "$RFG" .. 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -ne 0 ] && [[ "$out" == *"single fleet checkout"* ]]; then
-  pass "rfg .. is rejected"
-else
-  fail "rfg .. : rc=$rc out=$out"
-fi
-
-rm -rf "$HOME/.grok/hooks"
-cd "$FLEET/revealui"
-out="$(bash "$RFG" 2>&1)" && rc=0 || rc=$?
-if [ "$rc" -eq 0 ] && [[ "$out" == *"GROK_STUB cwd="*revealui ]]; then
-  pass "rfg in product execs grok stub"
-else
-  fail "rfg product: rc=$rc out=$out"
-fi
-if cmp -s "$FLEET/revealui/.revealui/adapters/grok/hooks/session-start.json" "$HOME/.grok/hooks/session-start.json"; then
-  pass "rfg deploys manager hooks on product launch"
-else
-  fail "rfg did not deploy session-start.json"
-fi
-if [ -f "$HOME/.grok/hooks/extra.json" ]; then
-  fail "rfg copied non-allowlisted extra.json"
-else
-  pass "rfg attach allowlist on product launch"
-fi
-if cmp -s "$ROOT/shell/grok-home/AGENTS.md" "$HOME/.grok/AGENTS.md"; then
-  pass "rfg deploys HOME constitution on product launch"
-else
-  fail "rfg did not deploy AGENTS.md on product launch"
+  fail "rfg wrote under GROK_HOME before the boundary"
 fi
 
 echo
