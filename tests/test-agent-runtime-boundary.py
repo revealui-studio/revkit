@@ -1495,7 +1495,7 @@ class CheckoutRenewalBoundary(unittest.TestCase):
         self.assertEqual(call(admit)['status'],'instruction-policy-delivery-complete')
         self.assertEqual(config.read_bytes(),changed)
 
-    def test_real_context_consumer_accepts_renewed_effective_hooks(self):
+    def test_real_context_verifies_renewed_hooks_and_refuses_review_only_context(self):
         admit=self.call(self.plan)['admission'];result=self.call(admit)
         self.assert_real_context(result['admissionRequestSha256'])
 
@@ -1516,16 +1516,20 @@ class CheckoutRenewalBoundary(unittest.TestCase):
                 if number==fd:
                     values=list(row);values[4]=self.role_uid;return os.stat_result(values)
                 return row
+            # The fixture workflow is review-only. The native entry has no verified
+            # Git filesystem confinement profile, so context preparation must
+            # refuse after hook verification and publish no launch context.
+            self.assertTrue(hooks and hashes)
             try:
                 with patch.object(self.helper.os,'fstat',side_effect=principal_stat):
-                    identifier=self.helper.prepare(binding,fd,self.runtime_file.read_bytes(),'6'*64,'7'*64,
-                        reader=reader,publish=runtime.publish,ensure_dir=runtime.ensure_dir,
-                        policy_file=snapshot_path,context_dir=context)
+                    with self.assertRaisesRegex(self.helper.ContextDenied,
+                            'review-only native entry requires verified Git filesystem confinement'):
+                        self.helper.prepare(binding,fd,self.runtime_file.read_bytes(),'6'*64,'7'*64,
+                            reader=reader,publish=runtime.publish,ensure_dir=runtime.ensure_dir,
+                            policy_file=snapshot_path,context_dir=context)
             finally:os.close(fd)
-            with patch.object(runtime.os,'geteuid',return_value=self.role_uid),patch.dict(os.environ,{'HOME':str(runtime.home('codex'))}):
-                consumed=self.helper.consume_record(identifier,reader=reader,policy_file=snapshot_path,
-                    context_dir=context,runtime_file=self.runtime_file,uid=self.role_uid,cwd=self.target)
-        self.assertEqual(consumed['payload'].encode(),payload);self.assert_private_unchanged()
+            self.assertFalse(context.exists() and any(context.iterdir()))
+        self.assertTrue(payload);self.assert_private_unchanged()
 
     def test_completed_entry_permits_unrelated_private_config_changes(self):
         admit=self.call(self.plan)['admission'];result=self.call(admit)
@@ -1812,9 +1816,10 @@ class ReviewedTransportCallerMetadata(unittest.TestCase):
     def owners():
         import ast
         source=(ROOT/'bootstrap.sh').read_text()
-        renderer=source.split("<<'PY_REVEALFLEET_COMMAND'\n",1)[1].split('\nPY_REVEALFLEET_COMMAND',1)[0]
-        tree=ast.parse(renderer)
-        transport=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
+        # The reviewed-command renderer moved out of bootstrap.sh into the
+        # shared review output owner; read the constant from that owner.
+        tree=ast.parse((ROOT/'shell/lib/runtime-review-output.py').read_text())
+        transport=next(ast.literal_eval(node.value) for node in ast.walk(tree) if isinstance(node,ast.Assign)
             and any(isinstance(target,ast.Name) and target.id=='privileged_transport' for target in node.targets))
         start=source.index('def execute_verified(');end=source.index("\n\nif __name__ == '__main__':",start)
         namespace={'os':os,'sys':sys,'require':runtime.require}
@@ -1883,9 +1888,19 @@ class ReviewedTransportCallerMetadata(unittest.TestCase):
     def test_renderer_places_constant_capture_after_sudo_without_outer_uid_expansion(self):
         import shlex
         transport,_=self.owners()
+        # Review-only operations now return a native capture binding; only the
+        # exact-request replay (prepare, result "-") renders the sudo transport.
+        # Use a synthetic registered-lifecycle request bound to the given digests.
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        request={'schema':2,'mode':'registered-lifecycle-code','direction':'forward',
+            'engineSourceSha256':'a'*64,'policySha256':'e'*64,'operatorUid':1000,'operatorGid':1000,
+            'operatorHome':'/synthetic/home','transitionNonce':'0'*64,'slot':'work-services',
+            'before':{},'after':{},'rollbackOf':None,'helperBefore':{},'helperAfter':{}}
+        raw=(json.dumps(request,sort_keys=True,indent=2)+'\n').encode()
+        request_path=Path(temporary.name)/'request.json';request_path.write_bytes(raw)
         result=subprocess.run(['bash',str(ROOT/'bootstrap.sh'),'--agent-runtime-reviewed-command',
             '/synthetic/source','/synthetic/manifest','a'*64,'b'*64,'c'*64,'d'*64,'e'*64,
-            '/synthetic/result','checkout-review-provision','/synthetic/request','f'*64],capture_output=True,text=True)
+            '-','prepare',str(request_path),hashlib.sha256(raw).hexdigest()],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         tokens=shlex.split(result.stdout);start=tokens.index('/usr/bin/sudo')
         self.assertEqual(tokens[start:start+5],['/usr/bin/sudo','-n','/usr/bin/python3','-I','-c'])
