@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "role": "grok",
+  "platform": "linux-x86_64",
+  "status": "proposed",
+  "consumer": "none yet; the runtime pins the Grok executable in /etc/revealfleet/agents/runtime.json at provisioning and has no Grok vendor transition",
+  "current": {
+    "version": "1.0.44",
+    "executable": "grok-1.0.44-linux-x86_64",
+    "sha256": "f76431873efc5c8a50892d1e1247eaee23f6664bca385fbd55a06a8e7d3caedc",
+    "size": 168364128,
+    "artifactSha256": "96e9e9738a51a13558a82b7181606e20105a280042a04d8261b27b8e960db4a1"
+  },
+  "candidate": {
+    "version": "1.0.92",
+    "executable": "grok-1.0.92-linux-x86_64",
+    "url": "https://x.ai/cli/grok-1.0.92-linux-x86_64",
+    "mirrorUrl": "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.92-linux-x86_64",
+    "sha256": "add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb",
+    "size": 208487936,
+    "md5": "8bf6f99f61fa85eb372cf3e95d75611e"
+  },
+  "evidence": {
+    "checkedOn": "2026-11-29",
+    "stableChannel": "https://x.ai/cli/stable returned 1.0.92",
+    "publisherChecksum": "none published; https://x.ai/cli/install.sh downloads without a checksum and no .sha256 file exists",
+    "originHash": "x-goog-hash md5 from x.ai/cli and the storage mirror equals the md5 of the downloaded bytes",
+    "independentDownloads": "sha256 computed on two hosts on different networks over the official URL; both match",
+    "crossCheck": "https://raw.githubusercontent.com/Homebrew/homebrew-cask/master/Casks/g/grok-build.rb version 1.0.92 x86_64_linux sha256 matches"
+  }
+}
