@@ -113,7 +113,7 @@ echo "committed private-jv-name pattern is absent"
 # The fail-closed path is tested explicitly below.
 SECRET_FIXTURE="$(mktemp -d)"
 # Fail closed when GITHUB_ACTIONS is set and no extra patterns were loaded.
-if GITHUB_ACTIONS=true PRIVATE_LEAK_ALLOW_EMPTY= bash "$SCAN" "$SECRET_FIXTURE" > "$SECRET_FIXTURE/empty.txt" 2>&1; then
+if GITHUB_ACTIONS=true PRIVATE_LEAK_ALLOW_EMPTY='' bash "$SCAN" "$SECRET_FIXTURE" > "$SECRET_FIXTURE/empty.txt" 2>&1; then
   echo "expected exit 2 when GITHUB_ACTIONS is set and PRIVATE_LEAK_PATTERNS is empty" >&2
   cat "$SECRET_FIXTURE/empty.txt" >&2
   rm -rf "$SECRET_FIXTURE"
