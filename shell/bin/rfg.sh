@@ -112,10 +112,15 @@ _sync_integration() {
   }
   script="$planning/scripts/fleet-sync-integration.js"
   [ -f "$script" ] || return 0
+  # Prefer the root-owned node over whatever is first on the operator PATH.
+  local node_bin=node node_dir
+  if node_dir="$(_rfg_trusted_node_dir)"; then
+    node_bin="$node_dir/node"
+  fi
   if [ -n "$repo" ]; then
-    node "$script" --auto "$repo" >/dev/null || true
+    "$node_bin" "$script" --auto "$repo" >/dev/null || true
   else
-    node "$script" --auto >/dev/null || true
+    "$node_bin" "$script" --auto >/dev/null || true
   fi
 }
 
@@ -204,13 +209,63 @@ resolve_grok() {
   printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
-# Launch grok with system tool dirs first, so a planted sh, env or node earlier
-# on the operator PATH cannot run in place of the real tool when grok spawns
-# /etc/grok hooks. The resolved grok path is absolute and unaffected.
+# True when a path and every ancestor are owned by root and not group or
+# other writable, so no operator process can replace what it names.
+_rfg_root_owned_chain() {
+  local p="$1" owner mode
+  while :; do
+    [ -e "$p" ] || return 1
+    owner="$(/usr/bin/stat -c %u -- "$p" 2>/dev/null)" || return 1
+    mode="$(/usr/bin/stat -c %a -- "$p" 2>/dev/null)" || return 1
+    [ "$owner" = 0 ] || return 1
+    [ $(( 8#$mode & 8#022 )) -eq 0 ] || return 1
+    [ "$p" = / ] && return 0
+    p="${p%/*}"
+    [ -n "$p" ] || p=/
+  done
+}
+
+# The directory of a node that only root can change: /usr/bin, /usr/local/bin
+# or the pinned toolchains under /opt/revealfleet/toolchains (newest first).
+# Both the candidate's resolved directory and the resolved binary must be
+# root owned all the way up; the resolved directory is what goes on PATH.
+# Candidates may be passed as arguments.
+_rfg_trusted_node_dir() {
+  local c real dir
+  local -a found
+  if [ "$#" -eq 0 ]; then
+    mapfile -t found < <(compgen -G '/opt/revealfleet/toolchains/node-*/bin/node' | LC_ALL=C sort -rV)
+    set -- /usr/bin/node /usr/local/bin/node ${found[@]+"${found[@]}"}
+  fi
+  for c in "$@"; do
+    case "$c" in /*) ;; *) continue ;; esac
+    [ -x "$c" ] || continue
+    real="$(readlink -f -- "$c" 2>/dev/null)" || continue
+    [ -f "$real" ] || continue
+    dir="$(readlink -f -- "${c%/*}" 2>/dev/null)" || continue
+    _rfg_root_owned_chain "$dir" || continue
+    _rfg_root_owned_chain "$real" || continue
+    printf '%s\n' "$dir"
+    return 0
+  done
+  return 1
+}
+
+# Launch grok with system tool dirs first, then the root-owned node
+# toolchain, so a planted sh, env or node earlier on the operator PATH cannot
+# run in place of the real tool when grok spawns /etc/grok hooks. The
+# resolved grok path is absolute and unaffected.
 _rfg_exec_grok() {
-  local bin="$1"
+  local bin="$1" node_dir=""
   shift
-  PATH="/usr/bin:/bin${PATH:+:$PATH}"
+  node_dir="$(_rfg_trusted_node_dir)" || node_dir=""
+  case "$node_dir" in
+    "")
+      printf 'rfg: WARNING: no root-owned node found; grok hooks resolve node from PATH\n' >&2
+      PATH="/usr/bin:/bin${PATH:+:$PATH}" ;;
+    /usr/bin | /bin) PATH="/usr/bin:/bin${PATH:+:$PATH}" ;;
+    *) PATH="/usr/bin:/bin:$node_dir${PATH:+:$PATH}" ;;
+  esac
   export PATH
   exec "$bin" "$@"
 }

@@ -69,11 +69,24 @@ printf '#!/bin/bash\nprintf "PATH=%%s\\n" "$PATH"\nsh -c '\''printf "hook ran\\n
 chmod +x "$TMP/launch/grok"
 # The inner script expands its own arguments.
 # shellcheck disable=SC2016
+# The launch helpers, as rfg defines them.
+rfg_launch_helpers() {
+  sed -n -e '/^_rfg_root_owned_chain() {/,/^}/p' -e '/^_rfg_trusted_node_dir() {/,/^}/p' \
+    -e '/^_rfg_exec_grok() {/,/^}/p' "$RFG"
+}
+HELPERS="$TMP/launch-helpers.sh"
+rfg_launch_helpers > "$HELPERS"
+# shellcheck disable=SC2016
+host_node_dir="$(/bin/bash --noprofile --norc -c '. "$1"; _rfg_trusted_node_dir' bash "$HELPERS" || true)"
+case "$host_node_dir" in
+  /usr/bin | /bin | "") want_prefix="/usr/bin:/bin" ;;
+  *) want_prefix="/usr/bin:/bin:$host_node_dir" ;;
+esac
 launch_out="$(PATH="$TMP/planted:/usr/bin:/bin" /bin/bash --noprofile --norc -c '
-  eval "$(sed -n "/^_rfg_exec_grok() {/,/^}/p" "$1")"
+  . "$1"
   _rfg_exec_grok "$2" arg
-' bash "$RFG" "$TMP/launch/grok" 2>&1)"
-if printf '%s\n' "$launch_out" | grep -qxF "PATH=/usr/bin:/bin:$TMP/planted:/usr/bin:/bin" \
+' bash "$HELPERS" "$TMP/launch/grok" 2>&1)"
+if printf '%s\n' "$launch_out" | grep -qxF "PATH=$want_prefix:$TMP/planted:/usr/bin:/bin" \
   && printf '%s\n' "$launch_out" | grep -qxF 'hook ran' \
   && [ ! -e "$TMP/launch/planted.log" ]; then
   pass "grok launches with PATH starting /usr/bin:/bin; a planted sh earlier on PATH never runs"
@@ -89,6 +102,50 @@ else
   fail "control did not reach the planted sh"
 fi
 
+
+echo ""
+echo "--- Grok launch PATH: node from a root-owned toolchain ---"
+printf '#!/bin/bash\nprintf "planted node\\n" > "%s/launch/planted-node.log"\n' "$TMP" > "$TMP/planted/node"
+chmod +x "$TMP/planted/node"
+# shellcheck disable=SC2016
+if ! /bin/bash --noprofile --norc -c '. "$1"; _rfg_trusted_node_dir "$2"' bash "$HELPERS" "$TMP/planted/node" >/dev/null 2>&1; then
+  pass "an operator-owned node is never trusted as the toolchain"
+else
+  fail "an operator-owned node passed the root-owned toolchain check"
+fi
+# shellcheck disable=SC2016
+if [ "$(/bin/bash --noprofile --norc -c '. "$1"; _rfg_trusted_node_dir "$2" /bin/sh' bash "$HELPERS" "$TMP/planted/node" 2>/dev/null)" = "$(readlink -f /bin)" ]; then
+  pass "the first root-owned candidate wins over an earlier operator-owned one"
+else
+  fail "root-owned candidate selection is wrong"
+fi
+# shellcheck disable=SC2016
+printf '#!/bin/bash\nprintf "NODE=%%s\\n" "$(command -v node || true)"\n' > "$TMP/launch/grok-node"
+chmod +x "$TMP/launch/grok-node"
+# shellcheck disable=SC2016
+node_out="$(PATH="$TMP/planted:/usr/bin:/bin" /bin/bash --noprofile --norc -c '
+  . "$1"
+  _rfg_exec_grok "$2"
+' bash "$HELPERS" "$TMP/launch/grok-node" 2>&1)"
+if [ -n "$host_node_dir" ]; then
+  if printf '%s\n' "$node_out" | grep -qxF "NODE=$host_node_dir/node"; then
+    pass "grok hooks resolve node from the root-owned toolchain, not a planted node"
+  else
+    fail "a planted node earlier on PATH wins over the root-owned toolchain"
+  fi
+else
+  if printf '%s\n' "$node_out" | grep -qF 'no root-owned node found'; then
+    pass "with no root-owned node on this host, rfg says so before launch"
+  else
+    fail "rfg did not warn that no root-owned node exists"
+  fi
+fi
+# shellcheck disable=SC2016
+if grep -qF '"$node_bin" "$script" --auto' "$RFG" && ! grep -qE '^ +node "\$script"' "$RFG"; then
+  pass "integration sync runs the root-owned node when one exists"
+else
+  fail "integration sync still runs node from the operator PATH"
+fi
 echo ""
 echo "--- Static: no token-print / no eval-the-token teaching ---"
 
