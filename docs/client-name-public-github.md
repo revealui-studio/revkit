@@ -31,7 +31,7 @@ Layer B is two gates that stay side by side. Neither replaces the other.
 
 `scripts/check-no-private-leaks.sh` is a different companion. It catches paths, hostnames, license-shaped strings, and machine homes. It does not catch people or business identifiers.
 
-`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. Add new lines to the org secret, never to a committed file. The watchlist gate reads field 2 of the same secret in public CI (see Layer B) and has no inactive mode. Do not delete either scanner.
+`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. The pre-push gate (`scripts/ci/green-checks.sh`) passes the list only from the private file `$HOME/.config/revealfleet/client-leak-patterns` (regular file, owned by the user, mode 600, not empty), so a caller's variable or the repo-local file cannot stand in for it. Add new lines to the org secret, never to a committed file. The watchlist gate reads field 2 of the same secret in public CI (see Layer B) and has no inactive mode. Do not delete either scanner.
 
 Public repos must never contain the real watchlist. The watchlist gate loads patterns from the first found of:
 
@@ -133,7 +133,7 @@ Safe to commit: this design doc, the gate script (no embedded terms), the client
 | Actor | Role |
 |-------|------|
 | Grok Bot (Layer A) | Daily org scan; scrub editable; write private inventory and report on the box |
-| Laptop checkout | Manual runs can load `.client-name-watchlist.local` (gitignored). The pre-push gate accepts only `~/.config/revealfleet/client-name-watchlist` (mode 600). Optional commit-msg hook scans the proposed message |
+| Laptop checkout | Manual runs can load `.client-name-watchlist.local` (gitignored). The pre-push gate accepts only `~/.config/revealfleet/client-name-watchlist` and `~/.config/revealfleet/client-leak-patterns` (mode 600). Optional commit-msg hook scans the proposed message |
 | Public CI, client-leak scanner | `check-client-leaks.sh` runs with the org secret `CLIENT_LEAK_PATTERNS`. A missing secret fails closed |
 | Public CI, watchlist gate | File scan, and on pull request the commit-message scan, read field 2 of `CLIENT_LEAK_PATTERNS` from a 0600 file under `$RUNNER_TEMP`. A missing secret fails closed (exit 2) |
 | Soft locks (Layer C) | Templates and prompts stay generic so Layer A and Layer B see fewer new hits |

@@ -13,6 +13,11 @@
 # scan runs with CLIENT_NAME_WATCHLIST_FILE_ONLY=1, so CLIENT_NAME_PATTERNS
 # and a repo-local .client-name-watchlist.local cannot stand in for it. A
 # missing or loose list fails the push.
+#
+# The client-leak scanner gets its tag|literal|reason lines the same way: only
+# from the private file $HOME/.config/revealfleet/client-leak-patterns (same
+# checks), passed in as CLIENT_LEAK_PATTERNS, so a caller's variable or a
+# repo-local .client-name-watchlist.local cannot stand in for it.
 set -euo pipefail
 
 while [ $# -gt 0 ]; do
@@ -60,9 +65,14 @@ private_list_ok() {
 }
 
 WATCHLIST="${HOME:?HOME is not set}/.config/revealfleet/client-name-watchlist"
+LEAK_LIST="$HOME/.config/revealfleet/client-leak-patterns"
 
 fail=0
-bash "$ROOT/scripts/check-client-leaks.sh" || fail=1
+if private_list_ok "$LEAK_LIST" "client-leak pattern list"; then
+  CLIENT_LEAK_PATTERNS="$(cat -- "$LEAK_LIST")" bash "$ROOT/scripts/check-client-leaks.sh" || fail=1
+else
+  fail=1
+fi
 bash "$ROOT/scripts/check-no-private-leaks.sh" || fail=1
 if private_list_ok "$WATCHLIST" "client-name watchlist"; then
   env -u CLIENT_NAME_PATTERNS \

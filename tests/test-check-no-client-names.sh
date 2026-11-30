@@ -123,8 +123,17 @@ gclist="$gchome/.config/revealfleet/client-name-watchlist"
 mkdir -p "$gc/scripts/ci" "$gchome/.config/revealfleet"
 cp "$ROOT/scripts/ci/green-checks.sh" "$gc/scripts/ci/green-checks.sh"
 cp "$SCAN" "$gc/scripts/check-no-client-names.sh"
-printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-client-leaks.sh"
+# Stub client-leak scanner: passes only when green-checks hands it the
+# private pattern list, and records what it got.
+cat > "$gc/scripts/check-client-leaks.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s' "${CLIENT_LEAK_PATTERNS:-}" > "$(dirname "$0")/../../gc-leak-seen"
+[[ -n "${CLIENT_LEAK_PATTERNS:-}" ]] || { echo "stub client-leak: no patterns" >&2; exit 2; }
+echo "stub client-leak: patterns loaded"
+STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-no-private-leaks.sh"
+gcleak="$gchome/.config/revealfleet/client-leak-patterns"
+(umask 077 && printf '%s\n' "client|${ABSENT}|placeholder" > "$gcleak")
 GC=(env HOME="$gchome" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)
 
 out="$(run_expect 1 "${GC[@]}")"
@@ -176,6 +185,22 @@ printf '%s\n' "$TERM" > "$gclist"
 out="$(run_expect 1 "${GC[@]}")"
 assert_has "$out" "[LEAK:client-name]" "green-checks reports a hit from the private list"
 rm -f "$gc/seeded.txt"
+
+# The client-leak list follows the same private file rule.
+printf '%s\n' "$ABSENT" > "$gclist"
+out="$(run_expect 0 env CLIENT_LEAK_PATTERNS="decoy|x|y" "${GC[@]}")"
+assert_has "$out" "stub client-leak: patterns loaded" "green-checks feeds the client-leak scanner"
+if [[ "$(cat "$TMP/gc-leak-seen")" != "client|${ABSENT}|placeholder" ]]; then
+  echo "FAIL: green-checks must pass the private client-leak list, not the caller's variable" >&2
+  exit 1
+fi
+chmod 644 "$gcleak"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "client-leak pattern list must be mode 600" "green-checks refuses a readable client-leak list"
+rm -f "$gcleak"
+out="$(run_expect 1 env CLIENT_LEAK_PATTERNS="decoy|x|y" "${GC[@]}")"
+assert_has "$out" "client-leak pattern list must be a regular file" "a CLIENT_LEAK_PATTERNS decoy does not pass green-checks"
+(umask 077 && printf '%s\n' "client|${ABSENT}|placeholder" > "$gcleak")
 
 # The watchlist CI job writes field 2 of CLIENT_LEAK_PATTERNS to a 0600 file
 # and both scan steps read only that file in required mode.
