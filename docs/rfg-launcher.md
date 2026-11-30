@@ -123,10 +123,11 @@ Claims coordinate agents; they do **not** replace modular product code (e.g. rev
 
 ## Install
 
-Bootstrap deploys all `shell/bin/*.sh` (including `rfg` helpers):
+Bootstrap deploys all `shell/bin/*.sh` (including `rfg` helpers). It requires
+an explicit absolute native config path:
 
 ```bash
-cd ~/revealfleet/revkit && bash bootstrap.sh
+cd ~/revealfleet/revkit && bash bootstrap.sh --config <abs-config>
 source ~/.bashrc
 ```
 

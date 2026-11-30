@@ -92,6 +92,16 @@ fi
 echo ""
 echo "--- Static: no token-print / no eval-the-token teaching ---"
 
+if grep -nE 'bash bootstrap\.sh *$' "$DOCS" "$ROOT/docs/rfx-launcher.md"; then
+  fail "launcher docs still show bootstrap without --config"
+else
+  pass "launcher docs show bootstrap only with an explicit --config"
+fi
+if grep -q 'RFG_STORM_PREFLIGHT_SKIP' "$ROOT/docs/rfx-launcher.md"; then
+  fail "rfx-launcher.md lists the rfg-only RFG_STORM_PREFLIGHT_SKIP"
+else
+  pass "rfx-launcher.md does not list rfg-only storm preflight overrides"
+fi
 
 if grep -nE "printf ['\"]export REVEALUI_MCP_TOKEN=|echo .*REVEALUI_MCP_TOKEN=" "$RFG"; then
   fail "rfg.sh still prints an export of REVEALUI_MCP_TOKEN"

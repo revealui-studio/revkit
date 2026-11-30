@@ -78,7 +78,7 @@ Fleet shells define `rfx` from `shell/shellrc.d/56-rfx.sh` (same pattern as
 `shell/shellrc.d/55-rfg.sh`).
 
 ```bash
-cd ~/revealfleet/revkit && bash bootstrap.sh
+cd ~/revealfleet/revkit && bash bootstrap.sh --config <abs-config>
 ```
 
 ## Env overrides
@@ -90,4 +90,3 @@ cd ~/revealfleet/revkit && bash bootstrap.sh
 | `RFX_REVEALUI_POINTER_SKIP=1` | do not point Codex at `.revealui` when `AGENTS.md` is absent |
 | `RFX_DRY_RUN=1` | same as `--dry-run` |
 | `RFG_WORKTREE_REF` | force the worktree base ref (`rfx open`) |
-| `RFG_STORM_PREFLIGHT_SKIP=1` | skip the manual preflight script |
