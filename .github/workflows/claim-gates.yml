@@ -1,7 +1,7 @@
 name: Claim gates
 
 # product-readme claim honesty against this tree (hard-fail).
-# Builds @revealui/claim-gates from revealui-studio/revealui@5a66df8c65a65d65f228ad28d6b3c8c69ed2c526 (test 2026-11-30)
+# Builds @revealui/claim-gates from RevealUIStudio/revealui@5a66df8c65a65d65f228ad28d6b3c8c69ed2c526 (test 2026-11-30)
 # (same engines as monorepo validate:claims; no full-copy scanner here).
 
 on:
@@ -36,7 +36,8 @@ jobs:
       - name: Checkout revealui (claim-gates source)
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
-          repository: revealui-studio/revealui
+          # Repoint this job to revealui-studio/revealui once revealui moves.
+          repository: RevealUIStudio/revealui
           ref: 5a66df8c65a65d65f228ad28d6b3c8c69ed2c526 # test 2026-11-30
           path: revealui
           persist-credentials: false
