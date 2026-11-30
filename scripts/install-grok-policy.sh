@@ -46,7 +46,19 @@
 # Operator links (PATH grok, ~/.grok/bin/grok) never count toward the floor.
 # A root-owned or --expect-grok-sha256 pinned one is version checked (older
 # than 1.0.92 fails); a user-owned unpinned one is reported as a WARNING
-# status line and its version is not read.
+# status line and its version is not read. As root, a user-owned grok is
+# never executed: a pinned one fails closed (run --check without sudo).
+#
+# Root and --check hardening:
+#   - Root is read from bash ($EUID), never from a PATH program.
+#   - --check, and every mode as root, run with PATH=/usr/bin:/bin:/usr/sbin:/sbin
+#     (as root from the first command) and refuse to start unless python3, git, timeout, sed, sort, readlink,
+#     realpath, sha256sum, stat, awk, grep, head and mktemp resolve to
+#     root-owned system binaries (symlinks followed hop by hop). Only the
+#     operator grok lookup uses the caller PATH, and that grok is never
+#     trusted for being on it.
+#   - As root, TMPDIR is ignored: the work dir is a private 0700 dir from
+#     mktemp in the root-owned sticky /tmp, checked before use.
 #
 # Options:
 #   --revcon DIR        revcon checkout (default: $REVEALFLEET_ROOT/revcon, then
@@ -104,6 +116,9 @@
 # --runtime-binding FILE reads a test binding instead of the live one,
 # REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 skips the operator links, and
 # REVKIT_GROK_POLICY_ENV_BIN points the /usr/bin/env check at a fixture.
+# REVKIT_GROK_POLICY_TEST_AS_ROOT=1 (honored only when not root) makes a test
+# run take the root-only paths: test knobs refused, TMPDIR ignored, no
+# user-owned grok executed. It adds restrictions only and grants nothing.
 
 set -euo pipefail
 
@@ -146,8 +161,19 @@ GUARD_TOOLS=(/usr/bin/env /bin/sh /usr/bin/find /usr/bin/timeout)
 die() { printf 'install-grok-policy: %s\n' "$*" >&2; exit 2; }
 say() { printf '  %s\n' "$*"; }
 
+# Root comes from bash itself, never from a PATH program. Tests act as root
+# with REVKIT_GROK_POLICY_TEST_AS_ROOT=1 (honored only when not root, where it
+# can only add restrictions: the root-only refusals below).
+IS_ROOT=0
+[ "$EUID" -eq 0 ] && IS_ROOT=1
+[ "$IS_ROOT" = 0 ] && [ "${REVKIT_GROK_POLICY_TEST_AS_ROOT:-0}" = 1 ] && IS_ROOT=1
+ORIG_PATH="$PATH"
+SYSTEM_PATH=/usr/bin:/bin:/usr/sbin:/sbin
+# As root, nothing is ever run from the caller PATH, from the first command on.
+if [ "$IS_ROOT" = 1 ]; then PATH="$SYSTEM_PATH"; export PATH; hash -r; fi
+
 # Test knobs come from the environment: never honor them as root.
-if [ "$(id -u)" -eq 0 ]; then
+if [ "$IS_ROOT" = 1 ]; then
   for _k in REVKIT_GROK_POLICY_ALLOW_NONROOT REVKIT_GROK_POLICY_NO_DEFAULT_GROK REVKIT_GROK_POLICY_ENV_BIN; do
     [ -z "${!_k:-}" ] || die "$_k is a test knob; refusing to run as root with it set"
   done
@@ -187,6 +213,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# --check runs only system tools too (bootstrap 1e runs it with the agent PATH).
+if [ "$MODE" = check ]; then PATH="$SYSTEM_PATH"; export PATH; hash -r; fi
 
 canon_path() {
   realpath -m -- "$1" 2>/dev/null || python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$1"
@@ -259,10 +287,6 @@ resolve_revcon() {
   REVCON="$root/revcon"
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/grok-policy.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
-SRC="$WORK/requirements.toml"
-SRC_DESC=""
 
 fetch_source() {
   if [ -n "$SOURCE_FILE" ]; then
@@ -441,7 +465,7 @@ check_grok_versions() {
     rc=1
   fi
   if [ "$TEST_NONROOT" != "1" ] || [ "${REVKIT_GROK_POLICY_NO_DEFAULT_GROK:-0}" != "1" ]; then
-    b="$(command -v grok 2>/dev/null || true)"; [ -n "$b" ] && ops+=("$b")
+    b="$(PATH="$ORIG_PATH"; command -v grok 2>/dev/null || true)"; [ -n "$b" ] && ops+=("$b")
     { [ -e "$HOME/.grok/bin/grok" ] || [ -L "$HOME/.grok/bin/grok" ]; } && ops+=("$HOME/.grok/bin/grok")
   fi
   for b in ${ops[@]+"${ops[@]}"}; do
@@ -460,7 +484,10 @@ check_grok_versions() {
         [ "$pin" = "$h" ] && pinned=1
       done
     fi
-    if [ "$pinned" = 1 ]; then
+    if [ "$pinned" = 1 ] && [ "$IS_ROOT" = 1 ]; then
+      say "enforced hooks inactive: refusing to run user-owned operator grok $b as root (a pin is point in time; the file could change after hashing). Run --check without sudo"
+      rc=1
+    elif [ "$pinned" = 1 ]; then
       say "operator grok $b is user-owned, pinned by sha256 (point in time, not counted toward the floor)"
       floor_ok operator "$b" || rc=1
     else
@@ -639,7 +666,7 @@ install_hooks() {
   [ "$(head -c 4 "$real" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ] || die "--node is not an ELF binary: $real"
   check_system_bin "$NODE_SRC" || die "--node $NODE_SRC is not in a root-owned chain (see above); copy a root-owned node, not a user-owned one"
   [ "$(sha256_of "$real")" = "$EXPECT_NODE_SHA" ] || die "--node sha256 $(sha256_of "$real") does not match --expect-node-sha256 $EXPECT_NODE_SHA"
-  if [ "$TEST_NONROOT" != "1" ] && [ "$(id -u)" -ne 0 ]; then
+  if [ "$TEST_NONROOT" != "1" ] && [ "$EUID" -ne 0 ]; then
     die "--install-hooks needs root. Run it with sudo."
   fi
   local own=()
@@ -708,6 +735,36 @@ check_target() {
   return "$rc"
 }
 
+# Tools --check and root runs use, resolved only from the fixed system PATH.
+SYSTEM_TOOLS=(python3 git timeout sed sort readlink realpath sha256sum stat awk grep head mktemp)
+if [ "$MODE" = check ] || [ "$IS_ROOT" = 1 ]; then
+  for _t in "${SYSTEM_TOOLS[@]}"; do
+    _p="$(command -v "$_t" 2>/dev/null || true)"
+    case "$_p" in
+      /usr/bin/* | /bin/* | /usr/sbin/* | /sbin/*) ;;
+      *) die "$_t not found in /usr/bin:/bin:/usr/sbin:/sbin; refusing to take it from PATH" ;;
+    esac
+    _o="$(check_system_bin "$_p")" || die "$_t at $_p is not a root-owned system binary: ${_o#  }"
+  done
+  unset _t _p _o
+fi
+
+# As root, never trust TMPDIR (it may be a directory the agent account can
+# rename under us): a private 0700 dir in the root-owned sticky /tmp.
+if [ "$IS_ROOT" = 1 ]; then
+  [ -d /tmp ] && [ ! -L /tmp ] && [ -k /tmp ] || die "/tmp is not a sticky directory; refusing to make a work dir as root"
+  [ "$TEST_NONROOT" = "1" ] || [ "$(stat_uid /tmp)" = 0 ] || die "/tmp is not owned by root; refusing to make a work dir as root"
+  WORK="$(TMPDIR=/tmp mktemp -d /tmp/grok-policy.XXXXXX)" || die "cannot make a private work dir in /tmp"
+  [ "$(stat_uid "$WORK")" = "$EUID" ] || die "work dir $WORK is not owned by the running account"
+  [ "$(stat_mode "$WORK")" = 700 ] || die "work dir $WORK mode $(stat_mode "$WORK"), want 700"
+  unset TMPDIR
+else
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/grok-policy.XXXXXX")" || die "cannot make a work dir under ${TMPDIR:-/tmp}"
+fi
+trap 'rm -rf "$WORK"' EXIT
+SRC="$WORK/requirements.toml"
+SRC_DESC=""
+
 fetch_source
 validate_source
 
@@ -771,7 +828,7 @@ if [ "$MODE" = "dry-run" ]; then
   exit 0
 fi
 
-if [ "$TEST_NONROOT" != "1" ] && [ "$(id -u)" -ne 0 ]; then
+if [ "$TEST_NONROOT" != "1" ] && [ "$EUID" -ne 0 ]; then
   die "--install needs root. Run: sudo bash $0 --install${REVCON:+ --revcon $REVCON} --expect-sha256 $EXPECT_SHA"
 fi
 

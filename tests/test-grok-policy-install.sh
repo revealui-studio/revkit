@@ -475,20 +475,64 @@ if [ -n "$NODE_BIN" ]; then
   out="$(bs1e)"; rc=$?
   [ "$rc" -eq 0 ] && grep -q "state: ACTIVE" <<<"$out" && pass "bootstrap 1e: the state clears once the root steps are done" || fail "bs clears: rc=$rc $out"
   chmod 755 "$TMP/wwbin"
+
+  # P3-C: --check takes python3, git and the other tools from the fixed
+  # system PATH, never from the caller PATH.
+  mkdir -p "$TMP/evil"
+  for t in python3 git timeout sed sort readlink realpath sha256sum stat awk grep head mktemp; do
+    printf '#!/bin/sh\ntouch %s/evil-ran\nexit 1\n' "$TMP" > "$TMP/evil/$t"; chmod 755 "$TMP/evil/$t"
+  done
+  out="$(PATH="$TMP/evil:$PATH" hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "enforced hooks active" <<<"$out" && [ ! -e "$TMP/evil-ran" ] \
+    && pass "check: python3, git and coreutils come from the system PATH, not the caller PATH" || fail "evil path: rc=$rc $out"
+  out="$(PATH="$TMP/evil:$PATH" hk --print 2>&1)"; rc=$?
+  [ -e "$TMP/evil-ran" ] && pass "check: control, a non-check mode as a user still uses the caller PATH" || fail "evil control: rc=$rc"
+  rm -f "$TMP/evil-ran"
+
+  # P3-A: as root a user-owned operator grok is never run, even when pinned.
+  mkdir -p "$TMP/rootop" "$TMP/rootophome"
+  printf '#!/bin/sh\ntouch %s/rootop-ran\necho "grok 1.0.92 (test) [stable]"\n' "$TMP" > "$TMP/rootop/grok"; chmod 755 "$TMP/rootop/grok"
+  RSHA="$(sha256sum "$TMP/rootop/grok" | awk '{print $1}')"
+  # Tests skip owner checks, so a 0777 dir stands in for a user-owned link.
+  chmod 777 "$TMP/rootop"
+  out="$(env HOME="$TMP/rootophome" PATH="$TMP/rootop:$PATH" REVKIT_GROK_POLICY_ALLOW_NONROOT=1 bash "$INSTALLER" --revcon "$REVCON" --dest "$DEST" --hook-root "$HR" --runtime-binding "$RTB" --check --expect-grok-sha256 "$RSHA" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "operator grok $TMP/rootop/grok is user-owned, pinned by sha256" <<<"$out" && [ -e "$TMP/rootop-ran" ] \
+    && pass "check: control, as a user a pinned user-owned operator grok is version checked" || fail "rootop control: rc=$rc $out"
+  rm -f "$TMP/rootop-ran"
+  out="$(env HOME="$TMP/rootophome" PATH="$TMP/rootop:$PATH" REVKIT_GROK_POLICY_TEST_AS_ROOT=1 bash "$INSTALLER" --revcon "$REVCON" --check --expect-grok-sha256 "$RSHA" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "refusing to run user-owned operator grok $TMP/rootop/grok as root" <<<"$out" && [ ! -e "$TMP/rootop-ran" ] \
+    && pass "check: as root a pinned user-owned operator grok is refused, not run (fail closed)" || fail "rootop pinned: rc=$rc $out"
+  out="$(env HOME="$TMP/rootophome" PATH="$TMP/rootop:$PATH" REVKIT_GROK_POLICY_TEST_AS_ROOT=1 bash "$INSTALLER" --revcon "$REVCON" --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "WARNING: operator grok $TMP/rootop/grok is user-owned and unpinned" <<<"$out" && [ ! -e "$TMP/rootop-ran" ] \
+    && pass "check: as root an unpinned user-owned operator grok is not run" || fail "rootop unpinned: rc=$rc $out"
+
+  # P3-B: as root TMPDIR is ignored (a private 0700 dir in /tmp instead).
+  mkdir -p "$TMP/rotmp"; chmod 555 "$TMP/rotmp"
+  out="$(TMPDIR="$TMP/rotmp" hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q "cannot make a work dir under $TMP/rotmp" <<<"$out" \
+    && pass "check: control, as a user TMPDIR is honored" || fail "tmpdir control: rc=$rc $out"
+  out="$(env TMPDIR="$TMP/rotmp" HOME="$TMP/rootophome" REVKIT_GROK_POLICY_TEST_AS_ROOT=1 bash "$INSTALLER" --revcon "$REVCON" --check 2>&1)"; rc=$?
+  [ "$rc" -ne 2 ] && ! grep -q "work dir" <<<"$out" && grep -q "\[grok-policy\] check" <<<"$out" \
+    && pass "check: as root TMPDIR is ignored for the work dir" || fail "tmpdir root: rc=$rc $out"
+  chmod 755 "$TMP/rotmp" "$TMP/rootop"
 else
   echo "SKIP: node not found; runtime install and chain tests skipped"
 fi
 g reset -q --hard HEAD~1
 publish
 
-# Test knobs come from the environment: refused when euid is 0 (a stub id
-# reports 0; nothing runs as root).
-mkdir -p "$TMP/fakeid"
-printf '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n' > "$TMP/fakeid/id"; chmod 755 "$TMP/fakeid/id"
+# Test knobs come from the environment: refused when euid is 0. Nothing runs
+# as root: REVKIT_GROK_POLICY_TEST_AS_ROOT=1 takes the root-only paths.
 for k in REVKIT_GROK_POLICY_ALLOW_NONROOT REVKIT_GROK_POLICY_NO_DEFAULT_GROK REVKIT_GROK_POLICY_ENV_BIN; do
-  out="$(env "$k=1" PATH="$TMP/fakeid:$PATH" bash "$INSTALLER" --check --revcon "$REVCON" 2>&1)"; rc=$?
+  out="$(env "$k=1" REVKIT_GROK_POLICY_TEST_AS_ROOT=1 bash "$INSTALLER" --check --revcon "$REVCON" 2>&1)"; rc=$?
   [ "$rc" -eq 2 ] && grep -q "$k is a test knob; refusing to run as root" <<<"$out" && pass "refuses $k as root" || fail "root knob $k: rc=$rc $out"
 done
+# Root is read from bash, not from a PATH id: a stub id that claims root
+# is never run and changes nothing.
+mkdir -p "$TMP/fakeid"
+printf '#!/bin/sh\ntouch %s/fakeid-ran\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n' "$TMP" > "$TMP/fakeid/id"; chmod 755 "$TMP/fakeid/id"
+out="$(env REVKIT_GROK_POLICY_ALLOW_NONROOT=1 PATH="$TMP/fakeid:$PATH" bash "$INSTALLER" --check --revcon "$REVCON" --dest "$DEST" 2>&1)"; rc=$?
+[ "$rc" -ne 2 ] && [ ! -e "$TMP/fakeid-ran" ] && pass "root comes from bash: a PATH id is never run" || fail "path id: rc=$rc $out"
 
 # Missing marker in source is rejected.
 printf '%s\n' '[permission]' 'deny = ["Bash(npm)"]' > "$REVCON/policy/grok/requirements.toml"
