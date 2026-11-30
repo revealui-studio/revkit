@@ -39,7 +39,7 @@ Public repos must never contain the real watchlist. The watchlist gate loads pat
 2. `.client-name-watchlist.local` under the repo root
 3. `$CLIENT_NAME_PATTERNS` (newline or `|` separated)
 
-If no watchlist is present, the script prints a WARN and exits 0 (gate inactive) so public CI without a secret does not false-fail. Layer A still runs daily. Set `CLIENT_NAME_WATCHLIST_REQUIRED=1` to force exit 2 when the watchlist is missing (strict laptop or private CI). That short-circuit happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
+If no watchlist is present, the script fails closed: exit 2, a setup error, never a silent pass. The only opt-out is for public CI with no secret: `CLIENT_NAME_WATCHLIST_OPTIONAL=1` together with `GITHUB_ACTIONS=true` prints a WARN and exits 0 (gate inactive). The opt-out is refused (exit 2) anywhere else, and `CLIENT_NAME_WATCHLIST_REQUIRED=1` always wins over it. `scripts/ci/green-checks.sh` (the pre-push content gate) runs the scan with `CLIENT_NAME_WATCHLIST_REQUIRED=1` and drops the opt-out, so a push never passes on a missing list. Layer A still runs daily. The missing-list check happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
 
 Exit codes: 0 clean or inactive, 1 violation, 2 setup error. `LEAK_JSON=1` prints a one-line JSON object.
 
@@ -83,12 +83,12 @@ A proposed-message hit looks like `commit:proposed:subject` or `commit:proposed:
 
 Example template (placeholders only, such as `buyer_example` and `agency_client_example`): `templates/client-name-watchlist.example`. The `templates/` directory here is that sample. It is not the old config-render templates tree.
 
-`.github/workflows/check-no-client-names.yml` runs the file scan with no secret mounted, and on `pull_request` it also runs `--commits` for `base..HEAD` plus the pull request title. Both steps stay inactive and exit 0 until a watchlist is injected. `CLIENT_NAME_WATCHLIST_REQUIRED` stays unset. To require a watchlist later, without committing terms:
+`.github/workflows/check-no-client-names.yml` runs the file scan with no secret mounted, and on `pull_request` it also runs `--commits` for `base..HEAD` plus the pull request title. Both steps set the CI opt-out `CLIENT_NAME_WATCHLIST_OPTIONAL=1`, so they stay inactive and exit 0 until a watchlist is injected. `CLIENT_NAME_WATCHLIST_REQUIRED` stays unset. To require a watchlist later, without committing terms:
 
 1. Store the watchlist text in a GitHub Actions secret. This repo does not name or create that secret.
 2. In the job, write the secret to a file outside the checkout (for example under `$RUNNER_TEMP`) with mode `0600`.
 3. Export `CLIENT_NAME_WATCHLIST_FILE` to that path on the file-scan step and the pull-request commit-scan step.
-4. Optionally export `CLIENT_NAME_WATCHLIST_REQUIRED=1` so a missing file fails the job (exit 2) instead of staying inactive.
+4. Drop `CLIENT_NAME_WATCHLIST_OPTIONAL` and export `CLIENT_NAME_WATCHLIST_REQUIRED=1` so a missing file fails the job (exit 2).
 
 Do not put term text in the workflow YAML.
 
@@ -134,7 +134,7 @@ Safe to commit: this design doc, the gate script (no embedded terms), the client
 | Grok Bot (Layer A) | Daily org scan; scrub editable; write private inventory and report on the box |
 | Laptop checkout | Local run can load `.client-name-watchlist.local` (gitignored). Optional commit-msg hook scans the proposed message |
 | Public CI, client-leak scanner | `check-client-leaks.sh` runs with the org secret `CLIENT_LEAK_PATTERNS`. A missing secret fails closed |
-| Public CI, watchlist gate | File scan, and on pull request the commit-message scan, stay inactive (warn, exit 0) unless `CLIENT_NAME_WATCHLIST_FILE` or `CLIENT_NAME_PATTERNS` is injected. Optional strict mode: `CLIENT_NAME_WATCHLIST_REQUIRED=1` |
+| Public CI, watchlist gate | File scan, and on pull request the commit-message scan, stay inactive (warn, exit 0) under the CI opt-out `CLIENT_NAME_WATCHLIST_OPTIONAL=1` unless `CLIENT_NAME_WATCHLIST_FILE` or `CLIENT_NAME_PATTERNS` is injected. Everywhere else a missing watchlist is exit 2 |
 | Soft locks (Layer C) | Templates and prompts stay generic so Layer A and Layer B see fewer new hits |
 
 ## Skill home

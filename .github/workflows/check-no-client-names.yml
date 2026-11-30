@@ -2,10 +2,11 @@ name: Client-name watchlist gate
 
 # Layer B companion to check-client-leaks.yml. Does not replace it.
 #
-# This job runs with no watchlist mounted, so scripts/check-no-client-names.sh
-# warns and exits 0 (gate inactive). Public CI must not embed real terms.
-# Do not set CLIENT_NAME_WATCHLIST_REQUIRED=1 here. That would fail the job
-# until a secret is mounted.
+# This job runs with no watchlist mounted. scripts/check-no-client-names.sh
+# fails closed (exit 2) without one, so both steps set the public CI opt-out
+# CLIENT_NAME_WATCHLIST_OPTIONAL=1 (honored only with GITHUB_ACTIONS=true):
+# the gate warns and exits 0 here. Public CI must not embed real terms.
+# Do not set CLIENT_NAME_WATCHLIST_REQUIRED=1 here until a secret is mounted.
 #
 # pull_request also runs the commit-message scan (subjects, bodies, and the
 # pull request title). The range is base_sha..HEAD. Checkout leaves HEAD on
@@ -19,8 +20,8 @@ name: Client-name watchlist gate
 #   2. Write that secret to a file outside the checkout (for example
 #      $RUNNER_TEMP/client-name-watchlist) with mode 0600.
 #   3. Export CLIENT_NAME_WATCHLIST_FILE to that path on both scan steps.
-#   4. Optionally export CLIENT_NAME_WATCHLIST_REQUIRED=1 so a missing file
-#      fails the job (exit 2) instead of staying inactive.
+#   4. Drop CLIENT_NAME_WATCHLIST_OPTIONAL and export
+#      CLIENT_NAME_WATCHLIST_REQUIRED=1 so a missing file fails the job.
 
 on:
   push:
@@ -46,11 +47,14 @@ jobs:
           # still only file-scan. This repo's pack is small.
           fetch-depth: 0
       - name: Run watchlist file scan with no watchlist
+        env:
+          CLIENT_NAME_WATCHLIST_OPTIONAL: "1"
         run: bash scripts/check-no-client-names.sh
       - name: Scan pull request commit messages with no watchlist
         if: github.event_name == 'pull_request'
         env:
           CLIENT_NAME_PR_TITLE: ${{ github.event.pull_request.title }}
+          CLIENT_NAME_WATCHLIST_OPTIONAL: "1"
         run: |
           set -euo pipefail
           base_sha="${{ github.event.pull_request.base.sha }}"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # File scan stays the default. Commit-message mode, the commit-msg helper,
-# and the inactive-without-watchlist path use placeholder patterns only.
+# the fail-closed default and the CI opt-out use placeholder patterns only.
 
 set -euo pipefail
 
@@ -18,7 +18,9 @@ absent_prefix=zzclientgate
 absent_suffix=placeholder
 ABSENT="${absent_prefix}${absent_suffix}"
 
-unset CLIENT_NAME_WATCHLIST_FILE CLIENT_NAME_PATTERNS CLIENT_NAME_WATCHLIST_REQUIRED || true
+unset CLIENT_NAME_WATCHLIST_FILE CLIENT_NAME_PATTERNS CLIENT_NAME_WATCHLIST_REQUIRED CLIENT_NAME_WATCHLIST_OPTIONAL GITHUB_ACTIONS || true
+# The public CI opt-out, for the inactive cases only.
+CI_OPTOUT=(env CLIENT_NAME_WATCHLIST_OPTIONAL=1 GITHUB_ACTIONS=true)
 unset CLIENT_NAME_COMMIT_RANGE CLIENT_NAME_PR_TITLE SCAN_COMMIT_MESSAGES LEAK_JSON GITHUB_BASE_REF || true
 
 TMP="$(mktemp -d)"
@@ -69,15 +71,46 @@ echo "=== test-check-no-client-names.sh ==="
 
 # --- real script: default file scan, inactive, setup errors ---
 
-out="$(run_expect 0 bash "$SCAN")"
-assert_has "$out" "gate inactive" "real repo without a watchlist stays inactive"
+# A missing watchlist fails closed by default (before this change: WARN, exit 0).
+out="$(run_expect 2 bash "$SCAN")"
+assert_has "$out" "no watchlist loaded; the gate fails closed" "real repo without a watchlist fails closed"
+assert_lacks "$out" "gate inactive" "default run is never inactive"
+
+out="$(run_expect 2 bash "$SCAN" --commits 'definitely-missing..HEAD')"
+assert_has "$out" "fails closed" "commit mode without a watchlist fails closed before the range"
+
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_OPTIONAL=1 bash "$SCAN")"
+assert_has "$out" "only for public CI" "the opt-out is refused outside GitHub Actions"
+
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_OPTIONAL=1 GITHUB_ACTIONS=1 bash "$SCAN")"
+assert_has "$out" "only for public CI" "the opt-out needs GITHUB_ACTIONS=true exactly"
+
+out="$(run_expect 2 "${CI_OPTOUT[@]}" CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN")"
+assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "required wins over the opt-out"
+
+out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$SCAN")"
+assert_has "$out" "gate inactive" "public CI opt-out without a watchlist stays inactive"
 assert_lacks "$out" "[LEAK:client-name]" "inactive file scan must not report hits"
 
-out="$(run_expect 0 bash "$SCAN" --commits 'definitely-missing..HEAD')"
-assert_has "$out" "gate inactive" "commit mode without a watchlist stays inactive even if the range is bad"
+out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$SCAN" --commits 'definitely-missing..HEAD')"
+assert_has "$out" "gate inactive" "commit mode under the opt-out stays inactive even if the range is bad"
 
-out="$(run_expect 0 env LEAK_JSON=1 bash "$SCAN" --commits 'definitely-missing..HEAD')"
+out="$(run_expect 0 "${CI_OPTOUT[@]}" LEAK_JSON=1 bash "$SCAN" --commits 'definitely-missing..HEAD')"
 assert_has "$out" '"inactive":true' "inactive JSON flag"
+
+# The pre-push content gate never passes on a missing watchlist, even when the
+# caller exports the CI opt-out.
+gc="$TMP/gc"
+mkdir -p "$gc/scripts/ci"
+cp "$ROOT/scripts/ci/green-checks.sh" "$gc/scripts/ci/green-checks.sh"
+cp "$SCAN" "$gc/scripts/check-no-client-names.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-client-leaks.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-no-private-leaks.sh"
+out="$(run_expect 1 "${CI_OPTOUT[@]}" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
+assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "green-checks runs the watchlist gate in required mode"
+printf '%s\n' "$ABSENT" > "$TMP/gc-watchlist"
+out="$(run_expect 0 env CLIENT_NAME_WATCHLIST_FILE="$TMP/gc-watchlist" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
+assert_has "$out" "OK - no watchlist terms" "green-checks passes with a watchlist and no hits"
 
 out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN" --commits 'origin/test..HEAD')"
 assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "required watchlist exits 2 before a commit scan"
@@ -298,9 +331,12 @@ printf '%s\n' "feat: Buyer_Example token" > "$msg"
 out="$(run_expect 1 env CLIENT_NAME_PATTERNS="$TERM" bash "$HOOK_COPY" "$msg")"
 assert_has "$out" "commit:proposed:subject" "copied hook matches case-insensitively"
 
-out="$(run_expect 0 bash "$HOOK" "$msg")"
-assert_has "$out" "gate inactive" "hook without a watchlist is inactive"
-assert_lacks "$out" "[LEAK:client-name]" "inactive hook does not report the placeholder"
+out="$(run_expect 2 bash "$HOOK" "$msg")"
+assert_has "$out" "fails closed" "hook without a watchlist fails closed"
+assert_lacks "$out" "[LEAK:client-name]" "failed closed hook does not report the placeholder"
+
+out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$HOOK" "$msg")"
+assert_has "$out" "gate inactive" "hook under the CI opt-out is inactive"
 
 out="$(run_expect 2 bash "$HOOK")"
 assert_has "$out" "requires the message file path" "hook without an argument is exit 2"

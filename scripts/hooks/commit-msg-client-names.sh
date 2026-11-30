@@ -3,9 +3,8 @@
 #
 # Reads the proposed commit message (git's commit-msg path argument) and
 # runs scripts/check-no-client-names.sh --message-file. Same watchlist load
-# order and exit codes as the file gate. Inactive (WARN, exit 0) when no
-# local watchlist, CLIENT_NAME_WATCHLIST_FILE, or CLIENT_NAME_PATTERNS is set.
-# Set CLIENT_NAME_WATCHLIST_REQUIRED=1 to fail closed (exit 2) instead.
+# order and exit codes as the file gate: with no local watchlist,
+# CLIENT_NAME_WATCHLIST_FILE, or CLIENT_NAME_PATTERNS it fails closed (exit 2).
 #
 # This helper is opt-in. Bootstrap and git-hooks/ do not install it.
 # Do not commit real watchlist terms.
