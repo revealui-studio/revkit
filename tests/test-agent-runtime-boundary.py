@@ -1,5 +1,8 @@
 """Unprivileged rejection tests; native positive proof has a separate fixture."""
 import importlib.util
+import ast
+import re
+import shutil
 import base64
 import contextlib
 import copy
@@ -497,6 +500,41 @@ class RuntimeBoundary(unittest.TestCase):
                     self.assertEqual(closed, [fd]); os.fstat(sentinel)
                 finally:
                     real_close(sentinel if sentinel is not None else fd)
+
+
+class PublishedInventory(unittest.TestCase):
+    """sourceSha256 covers every byte the native home control layer publishes."""
+
+    def test_published_tier_is_complete_and_lockstep(self):
+        tier = runtime.REGISTERED_ARTIFACT_PUBLISHED_FILES
+        published = {str(path.relative_to(ROOT)) for base in ('templates/adapters', 'templates/hooks')
+                     for path in (ROOT / base).rglob('*') if path.is_file()}
+        published |= {'templates/grok/config.toml', 'shell/lib/native-home.sh', 'shell/bin/m4-sudoers-fs-scanner.js'}
+        self.assertEqual(tier, published)
+        self.assertTrue(all((ROOT / name).is_file() for name in tier))
+        self.assertLessEqual(tier, runtime.REGISTERED_ARTIFACT_ACTIVE_FILES)
+        text = (ROOT / 'bootstrap.sh').read_text()
+        block = re.search(r'^PUBLISHED_FILES = (\{.*?\})$', text, re.S | re.M)
+        self.assertIsNotNone(block)
+        self.assertEqual(ast.literal_eval(block.group(1)), set(tier))
+        lib = (ROOT / 'shell/lib/native-home.sh').read_text()
+        for ref in set(re.findall(r'(?:templates|shell/bin)/[A-Za-z0-9_./-]+', lib)):
+            self.assertTrue(ref in tier or any(name.startswith(ref + '/') for name in tier), ref)
+
+    def test_source_files_binds_published_bytes(self):
+        files = runtime.source_files(ROOT)
+        self.assertLessEqual(runtime.REGISTERED_ARTIFACT_PUBLISHED_FILES, set(files))
+        name = 'templates/hooks/session-start.js'
+        self.assertEqual(files[name], hashlib.sha256((ROOT / name).read_bytes()).hexdigest())
+
+    def test_partial_published_tier_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in runtime.REGISTERED_ARTIFACT_BASE_FILES | {'templates/hooks/session-start.js'}:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / name, root / name)
+            with self.assertRaisesRegex(BaseException, 'partial artifact source generation refused'):
+                runtime.source_files(root)
 
 
 class ReviewedToolTests(unittest.TestCase):

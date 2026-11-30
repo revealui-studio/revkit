@@ -702,7 +702,11 @@ REGISTERED_ARTIFACT_PY_FILES = frozenset('shell/lib/' + name for _, name in REGI
 REGISTERED_ARTIFACT_EXTRA_FILES = REGISTERED_ARTIFACT_PY_FILES | REGISTERED_ARTIFACT_DATA_FILES
 REGISTERED_ARTIFACT_ALL_FILES = REGISTERED_ARTIFACT_BASE_FILES | REGISTERED_ARTIFACT_EXTRA_FILES
 REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE = 'shell/lib/runtime-review-output.py'
-REGISTERED_ARTIFACT_ACTIVE_FILES = REGISTERED_ARTIFACT_ALL_FILES | {REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE}
+# Bytes the native home control layer publishes into ~/.revealui and vendor
+# hook dirs. A source carrying any of them carries all, so sourceSha256 binds
+# every published template, hook and the M-4 scanner.
+REGISTERED_ARTIFACT_PUBLISHED_FILES = frozenset(('shell/lib/native-home.sh', 'shell/bin/m4-sudoers-fs-scanner.js', 'templates/hooks/session-start.js', 'templates/grok/config.toml', 'templates/adapters/grok/hooks/m4-sudoers-fs-scan.json', 'templates/adapters/claude/CLAUDE.md', 'templates/adapters/claude/hooks/m4-sudoers-fs-scan.json'))
+REGISTERED_ARTIFACT_ACTIVE_FILES = REGISTERED_ARTIFACT_ALL_FILES | {REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE} | REGISTERED_ARTIFACT_PUBLISHED_FILES
 
 def source_files(root):
     # Preserve the accepted23-file base. A successor carrying any artifact
@@ -715,6 +719,8 @@ def source_files(root):
     # an active39-member manifest cannot downgrade if it disappears.
     review_output = REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE
     if os.path.lexists(root / review_output): names = names | {review_output}
+    if any(os.path.lexists(root / name) for name in REGISTERED_ARTIFACT_PUBLISHED_FILES):
+        names = names | REGISTERED_ARTIFACT_PUBLISHED_FILES
     require(all(os.path.lexists(root / name) for name in names), 'partial artifact source generation refused')
     return {name: hashlib.sha256(candidate_read(root, name)).hexdigest() for name in sorted(names)}
 
@@ -13034,6 +13040,8 @@ def _registered_work_historical_source(source):
     captures = {}; entries = 0
     names = [Path('bootstrap.sh'), *[Path('shell/bin') / name for name in (*ROLES.values(), *HELPERS)],
              Path('shell/grok-home/AGENTS.md')]
+    names.extend(Path(name) for name in sorted(REGISTERED_ARTIFACT_PUBLISHED_FILES)
+                 if not name.startswith('shell/lib/') and os.path.lexists(root / name))
     pending = [root / 'shell/lib']
     while pending:
         directory = immutable(pending.pop())
@@ -13059,6 +13067,8 @@ def _registered_work_historical_source(source):
     expected = REGISTERED_ARTIFACT_ALL_FILES if artifact else REGISTERED_ARTIFACT_BASE_FILES
     if REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE in set(map(str,names)):
         expected = expected | {REGISTERED_ARTIFACT_REVIEW_OUTPUT_FILE}
+    if REGISTERED_ARTIFACT_PUBLISHED_FILES & set(map(str, names)):
+        expected = expected | REGISTERED_ARTIFACT_PUBLISHED_FILES
     require(set(map(str, names)) == expected,
             'historical source inventory is partial or unknown')
     files = {}; payloads = {}; total = 0

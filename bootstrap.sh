@@ -81,6 +81,12 @@ BROKER_NAME = 'shell/lib/agent-runtime.py'
 REQUIRED = {'bootstrap.sh', BROKER_NAME, 'shell/grok-home/AGENTS.md', 'shell/lib/runtime-review-output.py',
             *{'shell/bin/' + name for name in ('rfc.sh', 'rfx.sh', 'rfg.sh',
                 'revealui-mcp-mint.sh', 'revealui-mcp-smoke.sh')}}
+# Native home publications. Lockstep with REGISTERED_ARTIFACT_PUBLISHED_FILES.
+PUBLISHED_FILES = {'shell/lib/native-home.sh', 'shell/bin/m4-sudoers-fs-scanner.js',
+                   'templates/hooks/session-start.js', 'templates/grok/config.toml',
+                   'templates/adapters/grok/hooks/m4-sudoers-fs-scan.json',
+                   'templates/adapters/claude/CLAUDE.md',
+                   'templates/adapters/claude/hooks/m4-sudoers-fs-scan.json'}
 FILE_LIMIT = 1024 * 1024
 TOTAL_LIMIT = 16 * 1024 * 1024
 MANIFEST_LIMIT = 256 * 1024
@@ -772,7 +778,8 @@ def manifest_read(path, expected_sha, broker_sha, *, native=False):
         require(name in REQUIRED or name.startswith('shell/lib/') and Path(name).suffix in {'.py', '.sh'}
                 or name in {'shell/lib/registered-artifact-prelude.cjs',
                     'shell/lib/registered-artifact-profile.json', 'shell/lib/registered-artifact-canary.json'}
-                or native and name in NATIVE_RUST_SOURCES)
+                or native and name in NATIVE_RUST_SOURCES
+                or not native and name in PUBLISHED_FILES)
     canonical = json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()
     require(sha(canonical) == expected_sha and manifest[BROKER_NAME] == broker_sha)
     return manifest
