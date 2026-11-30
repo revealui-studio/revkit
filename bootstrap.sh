@@ -1576,24 +1576,36 @@ CONTROL_ACTION=""
 NATIVE_CONFIG=""
 NATIVE_PLAN=""
 NATIVE_REVIEW=""
+# A run that names a home operation, a plan or a reviewed sha is a control
+# layer call. Every refusal of such a call exits 2, as the library does.
+# Other runs keep status 1 for the old interface.
+ARG_REFUSAL=1
+for _revkit_arg in "$@"; do
+  case "$_revkit_arg" in
+    --control-layer | --control-layer=* | --plan | --plan=* | --reviewed-sha | --reviewed-sha=*) ARG_REFUSAL=2 ;;
+  esac
+done
+unset _revkit_arg
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dry-run)
-      [ "$DRY_RUN" -eq 0 ] || { echo "Duplicate --dry-run" >&2; exit 1; }
+      [ "$DRY_RUN" -eq 0 ] || { echo "Duplicate --dry-run" >&2; exit "$ARG_REFUSAL"; }
       DRY_RUN=1; shift ;;
     --control-layer)
       [ -z "$CONTROL_ACTION" ] && [ "$#" -ge 2 ] || { echo "Explicit home operation required" >&2; exit 2; }
       case "$2" in plan|apply) CONTROL_ACTION="$2" ;; *) echo "Home operation must be plan or apply" >&2; exit 2 ;; esac
       shift 2 ;;
+    --control-layer=* | --plan=* | --reviewed-sha=* | --config=*)
+      echo "Home arguments take a separate value (for example --control-layer plan)" >&2; exit "$ARG_REFUSAL" ;;
     --config|--plan|--reviewed-sha)
-      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "Missing native home argument" >&2; exit 1; }
+      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "Missing native home argument" >&2; exit "$ARG_REFUSAL"; }
       case "$1" in
-        --config) [ -z "$NATIVE_CONFIG" ] || exit 1; NATIVE_CONFIG="$2" ;;
-        --plan) [ -z "$NATIVE_PLAN" ] || exit 1; NATIVE_PLAN="$2" ;;
-        --reviewed-sha) [ -z "$NATIVE_REVIEW" ] || exit 1; NATIVE_REVIEW="$2" ;;
+        --config) [ -z "$NATIVE_CONFIG" ] || { echo "Duplicate --config" >&2; exit "$ARG_REFUSAL"; }; NATIVE_CONFIG="$2" ;;
+        --plan) [ -z "$NATIVE_PLAN" ] || { echo "Duplicate --plan" >&2; exit "$ARG_REFUSAL"; }; NATIVE_PLAN="$2" ;;
+        --reviewed-sha) [ -z "$NATIVE_REVIEW" ] || { echo "Duplicate --reviewed-sha" >&2; exit "$ARG_REFUSAL"; }; NATIVE_REVIEW="$2" ;;
       esac
       shift 2 ;;
-    *) echo "Unsupported bootstrap argument; use the native manager configuration contract" >&2; exit 1 ;;
+    *) echo "Unsupported bootstrap argument; use the native manager configuration contract" >&2; exit "$ARG_REFUSAL" ;;
   esac
 done
 
@@ -1629,7 +1641,7 @@ __rv_planning_root >/dev/null || {
 # --config is a binding token for the native home manager. The control layer
 # records its absolute path and sha256 in every plan header and refuses an
 # apply when either differs; this script does not read its contents.
-[ -n "$NATIVE_CONFIG" ] || { echo "Bootstrap requires explicit --config for the native home manager" >&2; exit 1; }
+[ -n "$NATIVE_CONFIG" ] || { echo "Bootstrap requires explicit --config for the native home manager" >&2; exit "$ARG_REFUSAL"; }
 if [ -n "$CONTROL_ACTION" ]; then
   if [ "$CONTROL_ACTION" = apply ]; then
     [ "$DRY_RUN" -eq 0 ] && [ -n "$NATIVE_PLAN" ] && [ -n "$NATIVE_REVIEW" ] || {

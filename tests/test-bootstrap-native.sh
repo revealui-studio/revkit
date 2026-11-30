@@ -245,6 +245,21 @@ cli_case "CLI home operation without a value exits 2" 2 "Explicit home operation
   --control-layer
 cli_case "CLI plan with a plan argument exits 2" 2 "Home plan takes no --plan or --reviewed-sha" \
   --control-layer plan --config "$CFG" --plan "$CFG"
+# Every refusal of a home operation exits 2, matching the library.
+cli_case "CLI --control-layer=value form exits 2" 2 "Home arguments take a separate value" \
+  --control-layer=bogus --config "$CFG"
+cli_case "CLI home operation without --config exits 2" 2 "Bootstrap requires explicit --config" \
+  --control-layer plan
+cli_case "CLI home operation with an empty --config exits 2" 2 "Missing native home argument" \
+  --control-layer plan --config
+cli_case "CLI home operation with a duplicate --config exits 2" 2 "Duplicate --config" \
+  --control-layer plan --config "$CFG" --config "$CFG"
+cli_case "CLI home operation with an unknown argument exits 2" 2 "Unsupported bootstrap argument" \
+  --control-layer plan --config "$CFG" --bogus
+cli_case "CLI unknown argument before a home operation exits 2" 2 "Unsupported bootstrap argument" \
+  --bogus --control-layer plan --config "$CFG"
+cli_case "CLI --plan without --control-layer exits 2" 2 "Home apply requires explicit --control-layer apply" \
+  --config "$CFG" --plan "$CFG"
 REVEALFLEET_ROOT="" cli_case "empty REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
   --dry-run --config "$CFG"
 REVEALFLEET_ROOT="relative/fleet" cli_case "relative REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
