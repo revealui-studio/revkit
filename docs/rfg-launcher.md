@@ -21,7 +21,7 @@ No manual `eval`, no home-directory scripts as source of truth.
 | Secret | **RevVault** | `revealui/dev/mcp/cli-token` |
 | Global Grok prefs | User home | `~/.grok/config.toml` (permissions/UI only) |
 | Grok HOME stub | **RevKit `rfg` / bootstrap** | Copies `shell/grok-home/AGENTS.md` onto `$GROK_HOME`. No prose rules in HOME. |
-| Grok vendor hooks | **RevKit `rfg` / bootstrap** | Copies `<repo>/.revealui/adapters/grok/hooks/*.json` onto `$GROK_HOME/hooks`. Guardrail, not a control: the agent account can write its own `$GROK_HOME`. Only the root-owned `/etc/grok` policy is enforced (see Machine-wide Grok policy). |
+| Grok vendor hooks | **RevKit `rfg` / bootstrap** | Copies `<repo>/.revealui/adapters/grok/hooks/*.json` onto `$GROK_HOME/hooks`. Mechanical deny. |
 | Audit-storm sweeper | **RevKit** | `shell/lib/kill-audit-storms.sh` and `shell/lib/rfg-storm-preflight.sh`. Bootstrap installs both under the matched lib prefix (`/usr/local/lib/revkit/` on Linux/WSL) and a PATH wrapper `kill-audit-storms`. |
 | Product Grok constitution | **Repo** | `<repo>/.grok/rules/` (harnesses materialize). Loaded when cwd is the product. |
 
@@ -151,32 +151,16 @@ source ~/revealfleet/revkit/shell/shellrc.d/55-rfg.sh
 
 Future Level 2 (`GrokAdapter` in `@revealui/harnesses`) extends the same data plane; it does not replace `rfg` for interactive Grok.
 
-## Env overrides
-
-| Variable | Default |
-|----------|---------|
-| `REVEALFLEET_ROOT` | bootstrap pin (absolute). Never `$HOME/revealfleet` at runtime. |
-| `REVEALUI_MCP_URL` | `https://api.revealui.com/api/mcp` |
-| `REVEALUI_MCP_TOKEN_VAULT_PATH` | `revealui/dev/mcp/cli-token` |
-| `REVEALUI_MCP_ENV_SKIP=1` | skip vault (debug) |
-| `RFG_WORKTREE_REF` | auto: `test` if `origin/test` else `main` |
-| `RFG_WORKTREE_REF_SKIP=1` | do not inject `--ref` on `--worktree` |
-| `RFG_WT_ROOT` | `$REVEALFLEET_ROOT/.wt` |
-| `REVEALUI_CLAIMS_DIR` | `$HOME/.local/share/revealui/claims` |
-| `REVEALUI_WT_ENV_DIR` | `$HOME/.local/share/revealui/worktree-env` |
-| `RFG_CLAIM_FORCE=1` | steal an active claim |
-| `RFG_CLAIM_AGENT` | agent label written into claim JSON |
-| `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit du/find storms before launch |
-| `RFG_STORM_MIN_AGE_SEC` | preflight min age in seconds (default 120) |
-| `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms` min age in seconds (default 600) |
-
 ## Machine-wide Grok policy
 
 `rfg` sessions run as a separate agent account with their own Grok home, so a
 deny list in the operator's `~/.grok` does not reach them. The root-owned
 `/etc/grok/requirements.toml` does: Grok Build reads it for every account.
 Its source is revcon `policy/grok/requirements.toml` (deny rules plus two
-enforced hooks).
+enforced hooks). The per-session Grok vendor hooks that `rfg` copies into
+`$GROK_HOME/hooks` (Contract table above) are a guardrail, not a control: the
+agent account can write its own `$GROK_HOME`. Only this root-owned layer is
+enforced.
 
 ```bash
 git -C "$REVEALFLEET_ROOT/revcon" fetch origin
@@ -198,9 +182,17 @@ sudo -u revealfleet-grok test -r /etc/grok/requirements.toml && echo agent-can-r
 The installer reads only full remote-tracking refs (`refs/remotes/...`), so a
 local tag or branch named `origin/test` cannot shadow the reviewed ref.
 
-`bootstrap.sh` runs the check (step 1e) and prints the owner step, with the
-sha256 pin placeholder, on drift. It does not install the policy itself. It
-stops with exit 1 when the check reports "enforced hooks inactive".
+`bootstrap.sh` runs the check (step 1e) and never installs the policy
+itself. It prints one explicit state:
+- `ACTIVE`: policy in sync and hooks active. User-owned operator grok links
+  (`~/.local/bin/grok`, `~/.grok/bin/grok`) add a WARNING line each; they are
+  status only, never trusted and never counted toward the floor.
+- `POLICY DRIFT`: the `/etc/grok` file is absent or differs; the owner step
+  is printed with the sha256 pin placeholder. Bootstrap continues.
+- `OWNER ROOT STEPS PENDING`: exit 1 while the runtime grok in the live
+  binding is missing, user-owned or older than 1.0.92, or the hook runtime is
+  missing or differs from its record. It clears by itself once the root
+  steps are done; nothing on the operator side can satisfy it.
 
 The template also carries two enforced PreToolUse hooks, `nonukes` and
 `dirty-checkout`. Each is one literal shell command with no `$` (Grok expands
@@ -230,26 +222,33 @@ purpose.
   root-owned and not group or other writable; `/usr/bin/env`, `/bin/sh`,
   `/usr/bin/find`, `/usr/bin/timeout` root-owned, each symlink hop checked.
 - `--install-hooks` needs `--expect-node-sha256` and refuses a `--node`
-  source outside a root-owned chain (nvm, fnm or any user-owned node).
+  source outside a root-owned chain (nvm, fnm or any user-owned node). It
+  writes `grok-hooks.record` (root:root 0644) last, holding the reviewed
+  manifest and node sha256 pins; `--check` and bootstrap verify the installed
+  files against it, so they need no pins on the command line.
+- Runtime grok: read only from the live binding
+  `/etc/revealfleet/agents/runtime.json` (key `policy.agents.grok.executable`),
+  never from `/usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json`.
+  `--check` fails closed when the binding is missing, not root-owned in a
+  root-owned chain, or unreadable, and when a `--grok-bin <path>` resolves to
+  a different file. The runtime grok must itself sit in a root-owned chain:
+  a user-owned grok never satisfies the floor, and no sha pin changes that.
 - Live (round 6), Grok 1.0.44 and 1.0.92 both ran the literal hooks; the
-  earlier args forms did not run on 1.0.44. 1.0.92 stays the reviewed
-  floor: `--check` exits 1
-  with "enforced hooks inactive" when the Grok on `PATH`, `~/.grok/bin/grok`
-  or the agent runtime's pinned grok (the newest
-  `/usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json`) is older
-  than 1.0.92, or is outside a root-owned chain and not pinned with
-  `--expect-grok-sha256` (its version is then not read: a script could
-  print any version), or when any manifest entry is missing or differs
-  (type, owner, exact mode). Extra binaries: `--grok-bin <path>`
-  (repeatable).
+  earlier args forms did not run on 1.0.44. 1.0.92 stays the reviewed floor
+  for the runtime grok, and for any root-owned operator link.
+- Operator links (`PATH` grok, `~/.grok/bin/grok`) never count toward the
+  floor. User-owned and unpinned: a WARNING line, version not read (a script
+  could print any version). Pinned with `--expect-grok-sha256` (a point in
+  time check): version read, older than 1.0.92 fails.
 - The test knobs (`REVKIT_GROK_POLICY_*`) are refused when the installer
   runs as root.
 
 Owner steps for the hooks (none of this runs from bootstrap):
 
 ```bash
-# 1. Bind the agent runtime's grok to 1.0.92 or later through the runtime's
-#    accepted updater (root-managed state, not a revkit source change).
+# 1. Bind a root-owned grok 1.0.92 or later in the live runtime binding
+#    /etc/revealfleet/agents/runtime.json through the runtime's reviewed
+#    re-provision (root-managed state, not a revkit source change).
 # 2. Land dirty-checkout-guard.js on the hooks repo for review, then stage
 #    revcon's reviewed guards/revkit-guard with the reviewed nonukes.js and
 #    dirty-checkout-guard.js in one directory.
@@ -260,6 +259,26 @@ Owner steps for the hooks (none of this runs from bootstrap):
 sudo bash ~/tmp/install-grok-policy.sh --install-hooks --revcon "$REVEALFLEET_ROOT/revcon" \
   --node <root-owned node> --expect-node-sha256 <reviewed node sha256> \
   --hooks-src <dir> --expect-hooks-sha256 <reviewed manifest sha256>
-# 4. Check (no root): exit 0 only when the policy is in sync and the hooks are active.
+# 4. Check (no root): exit 0 only when the policy is in sync and the hooks are
+#    active (pins from grok-hooks.record).
 bash ~/tmp/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
 ```
+
+## Env overrides
+
+| Variable | Default |
+|----------|---------|
+| `REVEALFLEET_ROOT` | bootstrap pin (absolute). Never `$HOME/revealfleet` at runtime. |
+| `REVEALUI_MCP_URL` | `https://api.revealui.com/api/mcp` |
+| `REVEALUI_MCP_TOKEN_VAULT_PATH` | `revealui/dev/mcp/cli-token` |
+| `REVEALUI_MCP_ENV_SKIP=1` | skip vault (debug) |
+| `RFG_WORKTREE_REF` | auto: `test` if `origin/test` else `main` |
+| `RFG_WORKTREE_REF_SKIP=1` | do not inject `--ref` on `--worktree` |
+| `RFG_WT_ROOT` | `$REVEALFLEET_ROOT/.wt` |
+| `REVEALUI_CLAIMS_DIR` | `$HOME/.local/share/revealui/claims` |
+| `REVEALUI_WT_ENV_DIR` | `$HOME/.local/share/revealui/worktree-env` |
+| `RFG_CLAIM_FORCE=1` | steal an active claim |
+| `RFG_CLAIM_AGENT` | agent label written into claim JSON |
+| `RFG_STORM_PREFLIGHT_SKIP=1` | do not clear audit du/find storms before launch |
+| `RFG_STORM_MIN_AGE_SEC` | preflight min age in seconds (default 120) |
+| `AUDIT_STORM_MIN_AGE_SEC` | standalone `kill-audit-storms` min age in seconds (default 600) |

@@ -277,7 +277,13 @@ $HOOK_DC"
 g commit -q -am hooked
 publish
 HOOKED_SHA="$(blob_sha HEAD)"
-hk() { REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 run --hook-root "$HR" "$@"; }
+# The live runtime binding (/etc/revealfleet/agents/runtime.json shape: the
+# runtime grok is policy.agents.grok.executable). Tests point at a fixture.
+RTB="$TMP/rtb/runtime.json"
+mkdir -p "$TMP/rtb"
+bind() { printf '{"executableSha256":"%s","files":{},"policy":{"schema":3,"agents":{"grok":{"executable":"%s"}}}}\n' "$(printf 'e%.0s' $(seq 64))" "$1" > "$RTB"; chmod 644 "$RTB"; }
+bind "$TMP/bin/grok-new"
+hk() { REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 run --hook-root "$HR" --runtime-binding "$RTB" "$@"; }
 
 out="$(hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive or unsafe: $HR/bin/node missing" <<<"$out" && pass "check: missing node fails (enforced hooks inactive)" || fail "missing node: rc=$rc $out"
@@ -311,22 +317,57 @@ if [ -n "$NODE_BIN" ]; then
   out="$(hk --install-hooks --node "$TMP/node-link" --hooks-src "$HS" --expect-hooks-sha256 "$MANIFEST_SHA" --expect-node-sha256 "$NODE_SHA" 2>&1)"; rc=$?
   [ "$rc" -eq 0 ] && [ -f "$HR/bin/node" ] && [ ! -L "$HR/bin/node" ] && cmp -s "$HR/bin/node" "$TMP/nodesrc/node" \
     && pass "install-hooks copies the real node binary, not a symlink" || fail "install-hooks: rc=$rc $out"
-  modes="$(stat -c %a "$HR" "$HR/hooks" "$HR/bin" "$HR/hooks/revkit-guard" "$HR/hooks/nonukes.js" "$HR/hooks/dirty-checkout-guard.js" "$HR/bin/node" | tr '\n' ' ')"
-  [ "$modes" = "755 755 755 755 644 644 755 " ] && pass "manifest modes: dirs 0755, revkit-guard 0755, helpers 0644, node 0755" || fail "runtime modes: $modes"
+  modes="$(stat -c %a "$HR" "$HR/hooks" "$HR/bin" "$HR/hooks/revkit-guard" "$HR/hooks/nonukes.js" "$HR/hooks/dirty-checkout-guard.js" "$HR/bin/node" "$HR/grok-hooks.record" | tr '\n' ' ')"
+  [ "$modes" = "755 755 755 755 644 644 755 644 " ] && pass "manifest modes: dirs 0755, revkit-guard 0755, helpers 0644, node 0755, record 0644" || fail "runtime modes: $modes"
+  [ "$(cat "$HR/grok-hooks.record")" = "$(printf 'schema=1\nhooks_sha256=%s\nnode_sha256=%s' "$MANIFEST_SHA" "$NODE_SHA")" ] \
+    && pass "install-hooks writes the record with the reviewed manifest and node pins" || fail "record: $(cat "$HR/grok-hooks.record")"
   [ ! -e "$HR/hooks/guard-runner.js" ] && pass "no guard-runner.js is installed" || fail "guard-runner.js installed"
   inst --dest "$DEST" >/dev/null 2>&1 || true
   out="$(hk --install --expect-sha256 "$HOOKED_SHA" --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
-  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --grok-bin "$TMP/bin/grok-newer" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
-  [ "$rc" -eq 0 ] && grep -q "enforced hooks active" <<<"$out" && pass "check: 1.0.92 and 1.1.3 with a safe runtime pass" || fail "active: rc=$rc $out"
-  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --grok-bin "$TMP/bin/grok-old" 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: $TMP/bin/grok-old is Grok 1.0.44" <<<"$out" && pass "check: a Grok 1.0.44 binary in use fails (enforced hooks inactive)" || fail "old grok: rc=$rc $out"
-  out="$(hk --check --grok-bin "$TMP/bin/grok-bad" 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "cannot read the version" <<<"$out" && pass "check: an unreadable Grok version fails" || fail "bad grok: rc=$rc $out"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --expect-hooks-sha256 "$MANIFEST_SHA" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "enforced hooks active" <<<"$out" && grep -q "runtime grok 1.0.92 ok: $TMP/bin/grok-new" <<<"$out" \
+    && pass "check: runtime grok 1.0.92 from the live binding with a safe runtime passes" || fail "active: rc=$rc $out"
   out="$(hk --check 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "no Grok binary found" <<<"$out" && pass "check: no Grok binary fails" || fail "no grok: rc=$rc $out"
-  printf '{"agents":{"grok":{"executable":"%s"}}}\n' "$TMP/bin/grok-old" > "$TMP/rt.json"
-  out="$(hk --check --grok-bin "$TMP/bin/grok-new" --runtime-policy "$TMP/rt.json" 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "grok-old is Grok 1.0.44" <<<"$out" && pass "check: the agent runtime's bound grok is checked" || fail "runtime grok: rc=$rc $out"
+  [ "$rc" -eq 0 ] && grep -q "hook runtime: matches $HR/grok-hooks.record" <<<"$out" && pass "check: no pins on the command line, the root-owned record is used" || fail "record pins: rc=$rc $out"
+  bind "$TMP/bin/grok-newer"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "runtime grok 1.1.3 ok" <<<"$out" && pass "check: runtime grok 1.1.3 passes" || fail "newer: rc=$rc $out"
+  bind "$TMP/bin/grok-old"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: runtime $TMP/bin/grok-old is Grok 1.0.44" <<<"$out" && pass "check: a runtime grok 1.0.44 in the live binding fails" || fail "old grok: rc=$rc $out"
+  bind "$TMP/bin/grok-bad"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "cannot read the version" <<<"$out" && pass "check: an unreadable runtime grok version fails" || fail "bad grok: rc=$rc $out"
+  bind "$TMP/bin/grok-new"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-newer" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "grok-newer disagrees with the live runtime binding" <<<"$out" && pass "check: a --grok-bin that disagrees with the live binding fails closed" || fail "disagree: rc=$rc $out"
+  ln -sf "$TMP/bin/grok-new" "$TMP/grok-new-link"
+  out="$(hk --check --grok-bin "$TMP/grok-new-link" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && pass "check: a --grok-bin link to the bound file agrees" || fail "agree link: rc=$rc $out"
+  mv "$RTB" "$RTB.keep"
+  out="$(hk --check --grok-bin "$TMP/bin/grok-new" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: live runtime binding $RTB is missing" <<<"$out" && pass "check: a missing live binding fails closed" || fail "no binding: rc=$rc $out"
+  mv "$RTB.keep" "$RTB"
+  out="$(REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 run --hook-root "$HR" --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "live runtime binding /etc/revealfleet/agents/runtime.json is missing" <<<"$out" && pass "check: tests never read the real live binding" || fail "test default binding: rc=$rc $out"
+  chmod 666 "$RTB"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "live runtime binding $RTB is not root-owned" <<<"$out" && pass "check: a writable live binding fails closed" || fail "ww binding: rc=$rc $out"
+  chmod 644 "$RTB"; chmod 777 "$TMP/rtb"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "live runtime binding $RTB is not root-owned" <<<"$out" && pass "check: a live binding in a writable directory fails closed" || fail "ww binding dir: rc=$rc $out"
+  chmod 755 "$TMP/rtb"
+  printf '{"agents":{"grok":{"executable":"%s"}}}\n' "$TMP/bin/grok-new" > "$RTB"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "has no absolute policy.agents.grok.executable" <<<"$out" && pass "check: the old artifacts policy shape is not accepted as the binding" || fail "artifacts shape: rc=$rc $out"
+  printf 'not json\n' > "$RTB"
+  out="$(hk --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "has no absolute policy.agents.grok.executable" <<<"$out" && pass "check: an unreadable live binding fails closed" || fail "bad json: rc=$rc $out"
+  bind "$TMP/bin/grok-new"
+  out="$(hk --check --runtime-policy "$RTB" 2>&1)"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q "runtime-policy was removed" <<<"$out" && pass "--runtime-policy (artifacts policy) is refused" || fail "runtime-policy: rc=$rc $out"
+  out="$(bash "$INSTALLER" --revcon "$REVCON" --runtime-binding "$RTB" --check 2>&1)"; rc=$?
+  [ "$rc" -eq 2 ] && grep -q "runtime-binding is a test knob" <<<"$out" && pass "--runtime-binding needs the test knob" || fail "binding knob: rc=$rc $out"
   out="$(hk --check --grok-bin "$TMP/bin/grok-new" --expect-hooks-sha256 "$(printf 'a%.0s' $(seq 64))" 2>&1)"; rc=$?
   [ "$rc" -eq 1 ] && grep -q "does not match --expect-hooks-sha256" <<<"$out" && pass "check: a changed hook manifest fails" || fail "manifest drift: rc=$rc $out"
   for bad in "chmod 775 $HR/hooks/nonukes.js|nonukes.js mode 775, want 644" \
@@ -342,6 +383,10 @@ if [ -n "$NODE_BIN" ]; then
              "rm -f $HR/hooks/nonukes.js|nonukes.js missing" \
              "rm -f $HR/hooks/dirty-checkout-guard.js|dirty-checkout-guard.js missing" \
              "rm -f $HR/bin/node|node missing" \
+             "rm -f $HR/grok-hooks.record|grok-hooks.record missing" \
+             "chmod 666 $HR/grok-hooks.record|grok-hooks.record mode 666, want 644" \
+             "echo extra=1 >> $HR/grok-hooks.record|grok-hooks.record is malformed" \
+             "printf x >> $HR/hooks/nonukes.js|installed hooks or node differ from $HR/grok-hooks.record" \
              "mv $HR/bin/node $HR/bin/node.real && ln -s $HR/bin/node.real $HR/bin/node|node is a symlink" \
              "mv $HR/hooks/revkit-guard $HR/rg && ln -s $HR/rg $HR/hooks/revkit-guard|revkit-guard is a symlink" \
              "rm -f $HR/bin/node && cp $HS/nonukes.js $HR/bin/node && chmod 755 $HR/bin/node|node is not an ELF binary" \
@@ -361,16 +406,33 @@ if [ -n "$NODE_BIN" ]; then
   [ "$rc" -eq 0 ] && pass "check: installed node matches --expect-node-sha256" || fail "node pin ok: rc=$rc $out"
   out="$(hk --check --grok-bin "$TMP/bin/grok-new" --expect-node-sha256 "$(printf 'c%.0s' $(seq 64))" 2>&1)"; rc=$?
   [ "$rc" -eq 1 ] && grep -q "does not match --expect-node-sha256" <<<"$out" && pass "check: a swapped node fails --expect-node-sha256" || fail "node pin drift: rc=$rc $out"
-  # Grok version floor: a binary outside a root-owned chain is not trusted
-  # (a script can print any version) unless pinned by sha256.
+  # A runtime grok outside a root-owned chain never satisfies the floor (a
+  # script can print any version), and no sha pin changes that.
   mkdir -p "$TMP/wwbin"; cp "$TMP/bin/grok-newer" "$TMP/wwbin/grok"; chmod 777 "$TMP/wwbin"
-  out="$(hk --check --grok-bin "$TMP/wwbin/grok" 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: $TMP/wwbin/grok is not in a root-owned chain" <<<"$out" && ! grep -q "grok 1.1.3 ok" <<<"$out" \
-    && pass "check: a fake-version grok outside a root-owned chain fails, version not read" || fail "fake grok: rc=$rc $out"
-  out="$(hk --check --grok-bin "$TMP/wwbin/grok" --expect-grok-sha256 "$(sha256sum "$TMP/wwbin/grok" | awk '{print $1}')" 2>&1)"; rc=$?
-  [ "$rc" -eq 0 ] && grep -q "pinned by sha256" <<<"$out" && pass "check: --expect-grok-sha256 pins a grok outside a root-owned chain" || fail "grok pin: rc=$rc $out"
-  out="$(hk --check --grok-bin "$TMP/wwbin/grok" --expect-grok-sha256 "$(printf 'd%.0s' $(seq 64))" 2>&1)"; rc=$?
-  [ "$rc" -eq 1 ] && grep -q "not pinned by --expect-grok-sha256" <<<"$out" && pass "check: a wrong grok pin fails" || fail "grok bad pin: rc=$rc $out"
+  bind "$TMP/wwbin/grok"
+  out="$(hk --check --expect-grok-sha256 "$(sha256sum "$TMP/wwbin/grok" | awk '{print $1}')" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "runtime grok $TMP/wwbin/grok is not in a root-owned chain. A user-owned grok never satisfies" <<<"$out" && ! grep -q "grok 1.1.3 ok" <<<"$out" \
+    && pass "check: a user-owned runtime grok fails even when sha pinned, version not read" || fail "ww runtime grok: rc=$rc $out"
+  bind "$TMP/bin/grok-new"
+  # Operator links (PATH grok, ~/.grok/bin/grok): status only unless trusted.
+  mkdir -p "$TMP/ophome/.grok/bin"
+  op() { env HOME="$TMP/ophome" PATH="$TMP/wwbin:/usr/bin:/bin" REVKIT_GROK_POLICY_ALLOW_NONROOT=1 bash "$INSTALLER" --revcon "$REVCON" --dest "$DEST" --hook-root "$HR" --runtime-binding "$RTB" "$@"; }
+  ln -sf "$TMP/wwbin/grok" "$TMP/ophome/.grok/bin/grok"
+  out="$(op --check 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "WARNING: operator grok $TMP/wwbin/grok is user-owned and unpinned" <<<"$out" && grep -q "WARNING: operator grok $TMP/ophome/.grok/bin/grok is user-owned" <<<"$out" && ! grep -q "grok 1.1.3 ok" <<<"$out" \
+    && pass "check: user-owned operator links are a WARNING, not trusted, not counted, version not read" || fail "op warn: rc=$rc $out"
+  out="$(op --check --expect-grok-sha256 "$(sha256sum "$TMP/wwbin/grok" | awk '{print $1}')" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "operator grok $TMP/wwbin/grok is user-owned, pinned by sha256 (point in time" <<<"$out" && grep -q "operator grok 1.1.3 ok" <<<"$out" \
+    && pass "check: --expect-grok-sha256 pins an operator link (point in time)" || fail "op pin: rc=$rc $out"
+  out="$(op --check --expect-grok-sha256 "$(printf 'd%.0s' $(seq 64))" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "WARNING: operator grok $TMP/wwbin/grok is user-owned and unpinned" <<<"$out" && pass "check: a wrong operator pin leaves the link unpinned (WARNING)" || fail "op bad pin: rc=$rc $out"
+  cp "$TMP/bin/grok-old" "$TMP/wwbin/grok"
+  out="$(op --check --expect-grok-sha256 "$(sha256sum "$TMP/wwbin/grok" | awk '{print $1}')" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: operator $TMP/wwbin/grok is Grok 1.0.44" <<<"$out" && pass "check: a pinned operator grok below the floor fails" || fail "op old pin: rc=$rc $out"
+  cp "$TMP/bin/grok-newer" "$TMP/wwbin/grok"
+  mkdir -p "$TMP/opbin"; cp "$TMP/bin/grok-old" "$TMP/opbin/grok"
+  out="$(env HOME="$TMP/ophome" PATH="$TMP/opbin:/usr/bin:/bin" REVKIT_GROK_POLICY_ALLOW_NONROOT=1 bash "$INSTALLER" --revcon "$REVCON" --dest "$DEST" --hook-root "$HR" --runtime-binding "$RTB" --check 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive: operator $TMP/opbin/grok is Grok 1.0.44" <<<"$out" && pass "check: a root-owned-chain operator grok below the floor fails" || fail "op old trusted: rc=$rc $out"
   chmod 755 "$TMP/wwbin"
   # /usr/bin/env may be a symlink (merged usr, multicall coreutils): each hop
   # is followed, and an unsafe hop fails.
@@ -384,6 +446,32 @@ if [ -n "$NODE_BIN" ]; then
   [ "$rc" -eq 1 ] && grep -q "enforced hooks inactive or unsafe:.*bad is group or world writable" <<<"$out" \
     && pass "check flags an env symlink into a writable directory" || fail "env bad link: rc=$rc $out"
   chmod 755 "$TMP/hookroot/bad"
+
+  # bootstrap.sh step 1e, run as written (extracted by its markers) against
+  # this fixture: the installer stub adds only the test knobs.
+  BS="$TMP/bs"; mkdir -p "$BS/scripts" "$TMP/fleet"
+  ln -sfn "$REVCON" "$TMP/fleet/revcon"
+  printf '#!/usr/bin/env bash\nexec env REVKIT_GROK_POLICY_ALLOW_NONROOT=1 bash %q "$@" --dest %q --hook-root %q --runtime-binding %q\n' "$INSTALLER" "$DEST" "$HR" "$RTB" > "$BS/scripts/install-grok-policy.sh"
+  { echo 'set -u'; printf 'SCRIPT_DIR=%q\n_FLEET_PIN=%q\n' "$BS" "$TMP/fleet"; sed -n '/^echo "\[1e\]/,/^unset _gp_installer/p' "$ROOT/bootstrap.sh"; } > "$TMP/bs1e.sh"
+  grep -q 'exit 1' "$TMP/bs1e.sh" && pass "bootstrap 1e block extracted" || fail "bootstrap 1e extract: $(wc -l < "$TMP/bs1e.sh")"
+  bs1e() { env HOME="$TMP/ophome" PATH="$TMP/wwbin:/usr/bin:/bin" bash "$TMP/bs1e.sh" 2>&1; }
+  chmod 777 "$TMP/wwbin"
+  out="$(bs1e)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "state: ACTIVE, with user-owned operator grok links" <<<"$out" && grep -q "WARNING: operator grok" <<<"$out" \
+    && pass "bootstrap 1e: provisioned with user-owned operator links exits 0 with an explicit status" || fail "bs provisioned: rc=$rc $out"
+  mv "$HR/grok-hooks.record" "$HR/rec.keep"
+  out="$(bs1e)"; rc=$?
+  [ "$rc" -ne 0 ] && grep -q "state: OWNER ROOT STEPS PENDING" <<<"$out" && grep -q "grok-hooks.record missing" <<<"$out" \
+    && pass "bootstrap 1e: missing hook runtime stops with the pending root steps" || fail "bs missing hooks: rc=$rc $out"
+  mv "$HR/rec.keep" "$HR/grok-hooks.record"
+  bind "$TMP/wwbin/grok"
+  out="$(bs1e)"; rc=$?
+  [ "$rc" -ne 0 ] && grep -q "A user-owned grok never satisfies the 1.0.92 floor" <<<"$out" && grep -q "state: OWNER ROOT STEPS PENDING" <<<"$out" \
+    && pass "bootstrap 1e: a user-owned grok only stops with a clear message" || fail "bs user-owned only: rc=$rc $out"
+  bind "$TMP/bin/grok-new"
+  out="$(bs1e)"; rc=$?
+  [ "$rc" -eq 0 ] && grep -q "state: ACTIVE" <<<"$out" && pass "bootstrap 1e: the state clears once the root steps are done" || fail "bs clears: rc=$rc $out"
+  chmod 755 "$TMP/wwbin"
 else
   echo "SKIP: node not found; runtime install and chain tests skipped"
 fi

@@ -317,10 +317,13 @@ fi
 # Machine-wide Grok Build policy (/etc/grok/requirements.toml). Bootstrap only
 # checks it. The owner installs it with sudo from the reviewed revcon ref, so
 # a policy change never rides along with an unrelated bootstrap run.
-# Bootstrap stops (exit 1) when the check reports the enforced hooks inactive:
-# a Grok binary older than the reviewed 1.0.92 floor or not
-# in a root-owned chain, or a hook runtime entry (revkit-guard, the helpers,
-# node, the parent chain) that is missing or differs from the manifest.
+# Bootstrap stops (exit 1) only while owner root steps are pending: the
+# runtime grok bound in the live root-owned /etc/revealfleet/agents/runtime.json
+# is missing, user-owned or older than 1.0.92, or the hook runtime (checked
+# against the root-owned grok-hooks.record written by --install-hooks) is
+# missing or differs. User-owned operator grok links (~/.local/bin/grok,
+# ~/.grok/bin/grok) are a WARNING status: never trusted, never counted, never
+# a stop. The state clears by itself once the root steps are done.
 echo "[1e] Checking machine-wide Grok policy (/etc/grok/requirements.toml)..."
 _gp_installer="$SCRIPT_DIR/scripts/install-grok-policy.sh"
 _gp_revcon=""
@@ -331,16 +334,24 @@ elif [ -z "$_gp_revcon" ] || [ ! -d "$_gp_revcon" ]; then
   printf '  [skip] revcon checkout not found under the fleet root\n'
 elif _gp_out="$(bash "$_gp_installer" --check --revcon "$_gp_revcon" 2>&1)"; then
   printf '%s\n' "$_gp_out"
+  case "$_gp_out" in
+    *"WARNING: operator grok"*) printf '  [1e] state: ACTIVE, with user-owned operator grok links (status only, see WARNING lines)\n' ;;
+    *) printf '  [1e] state: ACTIVE\n' ;;
+  esac
 else
   printf '%s\n' "$_gp_out"
-  printf '  Owner step: sudo bash %s --install --revcon %s --expect-sha256 <reviewed sha256>\n' "$_gp_installer" "$_gp_revcon"
-  printf '  Take the sha256 from the Security PASS line and compare it with the merged blob first.\n'
   case "$_gp_out" in
     *"enforced hooks inactive"*)
-      printf '  enforced hooks inactive: stopping. Run Grok 1.0.92 or later everywhere and install the hook runtime (see above).\n' >&2
+      printf '  [1e] state: OWNER ROOT STEPS PENDING. Do, in order, the ones the lines above name:\n' >&2
+      printf '    1. bind a root-owned Grok 1.0.92 or later in /etc/revealfleet/agents/runtime.json (runtime re-provision)\n' >&2
+      printf '    2. sudo bash %s --install-hooks ... (pins from the Security PASS line)\n' "$_gp_installer" >&2
+      printf '    3. sudo bash %s --install --revcon %s --expect-sha256 <reviewed sha256>\n' "$_gp_installer" "$_gp_revcon" >&2
+      printf '  A user-owned grok never satisfies the floor. Stopping; rerun bootstrap after the root steps.\n' >&2
       exit 1
       ;;
   esac
+  printf '  [1e] state: POLICY DRIFT. Owner step: sudo bash %s --install --revcon %s --expect-sha256 <reviewed sha256>\n' "$_gp_installer" "$_gp_revcon"
+  printf '  Take the sha256 from the Security PASS line and compare it with the merged blob first.\n'
 fi
 unset _gp_installer _gp_revcon _gp_out
 

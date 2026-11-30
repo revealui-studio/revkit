@@ -25,15 +25,28 @@
 #   hooks/revkit-guard                           0755 (revcon guards/revkit-guard)
 #   hooks/nonukes.js, hooks/dirty-checkout-guard.js   0644
 #   bin/node                                     0755, a real ELF copy
+#   grok-hooks.record                            0644, written last by
+#                                                --install-hooks: the reviewed
+#                                                manifest and node sha256 pins
 #   /, /usr, /usr/local, /usr/local/lib          root-owned, not group or
 #                                                other writable
 #   /usr/bin/env, /bin/sh, /usr/bin/find, /usr/bin/timeout (used by the
 #   wrapper) root-owned, symlinks followed hop by hop.
 #
 # When the source carries the enforced [hooks], --check also exits 1 with
-# "enforced hooks inactive" when a Grok binary in use is older than 1.0.92
-# (PATH grok, ~/.grok/bin/grok, the agent runtime's bound grok, --grok-bin),
-# or when any manifest entry is missing or differs (type, owner, exact mode).
+# "enforced hooks inactive" when:
+#   - the live runtime binding /etc/revealfleet/agents/runtime.json (key
+#     policy.agents.grok.executable, the single source for the runtime grok)
+#     is missing, not root-owned in a root-owned chain, or unreadable;
+#   - the runtime grok is not in a root-owned chain (a user-owned grok never
+#     satisfies the floor), or is older than 1.0.92;
+#   - a --grok-bin disagrees with the live binding;
+#   - any manifest entry is missing or differs (type, owner, exact mode), or
+#     the installed files no longer match grok-hooks.record.
+# Operator links (PATH grok, ~/.grok/bin/grok) never count toward the floor.
+# A root-owned or --expect-grok-sha256 pinned one is version checked (older
+# than 1.0.92 fails); a user-owned unpinned one is reported as a WARNING
+# status line and its version is not read.
 #
 # Options:
 #   --revcon DIR        revcon checkout (default: $REVEALFLEET_ROOT/revcon, then
@@ -49,10 +62,9 @@
 #                       and compare it with the merged blob before use.
 #   --replace-foreign   allow replacing an existing target that lacks the
 #                       managed-by marker (the old file is kept as .bak-<time>)
-#   --grok-bin PATH     also check this Grok binary's version (repeatable)
-#   --runtime-policy F  agent runtime policy JSON naming the bound grok
-#                       (default: newest /usr/local/lib/revkit/artifacts/*/
-#                       agent-runtime-policy.json)
+#   --grok-bin PATH     assert that the runtime grok is PATH (repeatable).
+#                       Fails closed when PATH and the live binding resolve
+#                       to different files.
 #   --node PATH         node binary to copy for --install-hooks (symlinks are
 #                       resolved; the copy is a regular file). The source must
 #                       sit in a root-owned chain (every hop root-owned, no
@@ -64,11 +76,11 @@
 #                       --install-hooks; checked against bin/node by --check
 #                       when given.
 #   --expect-grok-sha256 HEX
-#                       accept a Grok binary outside a root-owned chain when
-#                       its sha256 is HEX (repeatable). Without it, a Grok
-#                       binary that is not in a root-owned chain fails the
-#                       check and its version is not read: a user-owned
-#                       script could print any version.
+#                       treat a user-owned operator grok link (PATH grok,
+#                       ~/.grok/bin/grok) whose target hashes to HEX as
+#                       pinned (repeatable, a point-in-time check): its
+#                       version is then read and must meet the floor. It
+#                       never applies to the runtime grok.
 #   --hooks-src DIR     directory with revkit-guard, nonukes.js and
 #                       dirty-checkout-guard.js for --install-hooks
 #   --expect-hooks-sha256 HEX
@@ -76,7 +88,8 @@
 #                       "<sha256>  <name>" for revkit-guard, nonukes.js,
 #                       dirty-checkout-guard.js, in that order (sha256sum
 #                       format). Required for --install-hooks; checked by
-#                       --check when given.
+#                       --check when given. Without the pins, --check uses
+#                       the root-owned grok-hooks.record.
 #
 # Owner step (WSL):
 #   bash scripts/install-grok-policy.sh --check --revcon "$REVEALFLEET_ROOT/revcon"
@@ -88,7 +101,8 @@
 # checks (modes are still checked). With it, --hook-root DIR moves the hook
 # runtime out of /usr/local/lib/revkit (directory walks stop at the parent of
 # DIR's parent),
-# REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 checks only --grok-bin binaries, and
+# --runtime-binding FILE reads a test binding instead of the live one,
+# REVKIT_GROK_POLICY_NO_DEFAULT_GROK=1 skips the operator links, and
 # REVKIT_GROK_POLICY_ENV_BIN points the /usr/bin/env check at a fixture.
 
 set -euo pipefail
@@ -105,7 +119,8 @@ REPLACE_FOREIGN=0
 TEST_NONROOT="${REVKIT_GROK_POLICY_ALLOW_NONROOT:-0}"
 HOOK_ROOT=/usr/local/lib/revkit
 GROK_BINS=()
-RUNTIME_POLICY=""
+RUNTIME_BINDING=/etc/revealfleet/agents/runtime.json
+RT_GROK=""
 NODE_SRC=""
 HOOKS_SRC=""
 EXPECT_HOOKS_SHA=""
@@ -121,6 +136,7 @@ HOOK_MANIFEST=(
   "file|hooks/nonukes.js|644"
   "file|hooks/dirty-checkout-guard.js|644"
   "node|bin/node|755"
+  "record|grok-hooks.record|644"
 )
 # Files covered by the --expect-hooks-sha256 pin, in pin order.
 HOOK_FILES=(revkit-guard nonukes.js dirty-checkout-guard.js)
@@ -152,7 +168,11 @@ while [ $# -gt 0 ]; do
     --replace-foreign) REPLACE_FOREIGN=1 ;;
     --install-hooks) MODE=install-hooks ;;
     --grok-bin) [ $# -ge 2 ] || die "--grok-bin needs a value"; GROK_BINS+=("$2"); shift ;;
-    --runtime-policy) [ $# -ge 2 ] || die "--runtime-policy needs a value"; RUNTIME_POLICY="$2"; shift ;;
+    --runtime-binding)
+      [ $# -ge 2 ] || die "--runtime-binding needs a value"
+      [ "$TEST_NONROOT" = "1" ] || die "--runtime-binding is a test knob (needs REVKIT_GROK_POLICY_ALLOW_NONROOT=1); the live binding is $RUNTIME_BINDING"
+      RUNTIME_BINDING="$2"; shift ;;
+    --runtime-policy) die "--runtime-policy was removed: the runtime grok comes only from the live binding $RUNTIME_BINDING" ;;
     --node) [ $# -ge 2 ] || die "--node needs a value"; NODE_SRC="$2"; shift ;;
     --hooks-src) [ $# -ge 2 ] || die "--hooks-src needs a value"; HOOKS_SRC="$2"; shift ;;
     --expect-hooks-sha256) [ $# -ge 2 ] || die "--expect-hooks-sha256 needs a value"; EXPECT_HOOKS_SHA="$2"; shift ;;
@@ -171,6 +191,8 @@ done
 canon_path() {
   realpath -m -- "$1" 2>/dev/null || python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$1"
 }
+# Tests never read the live binding: without --runtime-binding it is absent.
+[ "$TEST_NONROOT" = "1" ] && [ "$RUNTIME_BINDING" = /etc/revealfleet/agents/runtime.json ] && RUNTIME_BINDING=""
 if [ "$TEST_NONROOT" = "1" ]; then
   case "$(canon_path "$DEST")" in
     /etc | /etc/*) die "test knob set but --dest is under /etc; refusing" ;;
@@ -345,68 +367,104 @@ grok_version() {
 }
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]; }
 
-# The grok binary the agent runtime binds launcher sessions to.
+# The runtime grok, from the live root-owned binding only. Sets RT_GROK.
+# Fails closed: a missing, unsafe or unreadable binding returns 1.
 runtime_grok() {
-  local f="$RUNTIME_POLICY"
-  if [ -z "$f" ]; then
-    [ "$TEST_NONROOT" = "1" ] && return 0
-    f="$(ls -t /usr/local/lib/revkit/artifacts/*/agent-runtime-policy.json 2>/dev/null | head -n 1)" || true
+  local f="$RUNTIME_BINDING" exe
+  RT_GROK=""
+  if [ -z "$f" ] || { [ ! -e "$f" ] && [ ! -L "$f" ]; }; then
+    say "enforced hooks inactive: live runtime binding ${f:-/etc/revealfleet/agents/runtime.json} is missing"
+    return 1
   fi
-  [ -n "$f" ] && [ -r "$f" ] || return 0
-  python3 -c 'import json,sys
+  if ! check_system_bin "$f"; then
+    say "enforced hooks inactive: live runtime binding $f is not root-owned in a root-owned chain (see above)"
+    return 1
+  fi
+  exe="$(python3 -I -c 'import json,sys
 try:
-    print(json.load(open(sys.argv[1]))["agents"]["grok"]["executable"])
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    e = d["policy"]["agents"]["grok"]["executable"]
 except Exception:
-    pass' "$f"
+    sys.exit(1)
+if not isinstance(e, str) or not e.startswith("/") or "\n" in e:
+    sys.exit(1)
+print(e)' "$f")" || exe=""
+  if [ -z "$exe" ]; then
+    say "enforced hooks inactive: live runtime binding $f has no absolute policy.agents.grok.executable"
+    return 1
+  fi
+  RT_GROK="$exe"
+  return 0
 }
 
-# A Grok binary whose version may be trusted: in a root-owned chain, or
-# pinned by --expect-grok-sha256. Anything else could be a script that
-# prints any version, so it is not run.
-trusted_grok() {
-  local b="$1" why real h pin
-  if why="$(check_system_bin "$b")"; then
+real_of() { readlink -f -- "$1" 2>/dev/null || canon_path "$1"; }
+
+# Version floor for one binary already known to be trusted.
+floor_ok() {
+  local label="$1" b="$2" v
+  v="$(grok_version "$b")"
+  if [ -z "$v" ]; then
+    say "enforced hooks inactive: cannot read the version of $label $b"
+    return 1
+  fi
+  if version_ge "$v" "$MIN_GROK"; then
+    say "$label grok $v ok: $b"
     return 0
   fi
-  real="$(readlink -f -- "$b" 2>/dev/null)" || real=""
-  if [ -n "$real" ] && [ -f "$real" ]; then
-    h="$(sha256_of "$real")"
-    for pin in ${EXPECT_GROK_SHAS[@]+"${EXPECT_GROK_SHAS[@]}"}; do
-      [ "$pin" = "$h" ] && { say "grok binary pinned by sha256: $b"; return 0; }
-    done
-  fi
-  say "enforced hooks inactive: $b is not in a root-owned chain and not pinned by --expect-grok-sha256 (${why#  }); its version is not trusted"
+  say "enforced hooks inactive: $label $b is Grok $v, older than the reviewed floor $MIN_GROK"
   return 1
 }
 
-# Returns 0 when every Grok binary in use runs /etc/grok hooks (>= MIN_GROK).
+# Returns 0 when the runtime grok (from the live binding, root-owned chain
+# only) meets the floor and every trusted operator link does too. User-owned
+# unpinned operator links are reported, never trusted, never counted.
 check_grok_versions() {
-  local bins=() b v rc=0 seen="" rt
+  local b rc=0 rt="" rtreal="" ops=() seen="" real h pin pinned
+  if runtime_grok; then
+    rt="$RT_GROK"; rtreal="$(real_of "$rt")"
+    for b in ${GROK_BINS[@]+"${GROK_BINS[@]}"}; do
+      if [ "$(real_of "$b")" != "$rtreal" ]; then
+        say "enforced hooks inactive: --grok-bin $b disagrees with the live runtime binding ($rt)"
+        rc=1
+      fi
+    done
+    if [ ! -e "$rt" ]; then
+      say "enforced hooks inactive: runtime grok $rt (from $RUNTIME_BINDING) is missing"
+      rc=1
+    elif check_system_bin "$rt"; then
+      floor_ok runtime "$rt" || rc=1
+    else
+      say "enforced hooks inactive: runtime grok $rt is not in a root-owned chain. A user-owned grok never satisfies the $MIN_GROK floor; bind a root-owned grok in $RUNTIME_BINDING"
+      rc=1
+    fi
+  else
+    rc=1
+  fi
   if [ "$TEST_NONROOT" != "1" ] || [ "${REVKIT_GROK_POLICY_NO_DEFAULT_GROK:-0}" != "1" ]; then
-    b="$(command -v grok 2>/dev/null || true)"; [ -n "$b" ] && bins+=("$b")
-    [ -x "$HOME/.grok/bin/grok" ] && bins+=("$HOME/.grok/bin/grok")
-    rt="$(runtime_grok)"; [ -n "$rt" ] && bins+=("$rt")
-  elif [ -n "$RUNTIME_POLICY" ]; then
-    rt="$(runtime_grok)"; [ -n "$rt" ] && bins+=("$rt")
+    b="$(command -v grok 2>/dev/null || true)"; [ -n "$b" ] && ops+=("$b")
+    { [ -e "$HOME/.grok/bin/grok" ] || [ -L "$HOME/.grok/bin/grok" ]; } && ops+=("$HOME/.grok/bin/grok")
   fi
-  bins+=(${GROK_BINS[@]+"${GROK_BINS[@]}"})
-  if [ "${#bins[@]}" -eq 0 ]; then
-    say "enforced hooks inactive: no Grok binary found to check"
-    return 1
-  fi
-  for b in "${bins[@]}"; do
+  for b in ${ops[@]+"${ops[@]}"}; do
     case " $seen " in *" $b "*) continue ;; esac
     seen="$seen $b"
-    trusted_grok "$b" || { rc=1; continue; }
-    v="$(grok_version "$b")"
-    if [ -z "$v" ]; then
-      say "enforced hooks inactive: cannot read the version of $b"
-      rc=1
-    elif version_ge "$v" "$MIN_GROK"; then
-      say "grok $v ok: $b"
+    real="$(real_of "$b")"
+    [ -n "$rtreal" ] && [ "$real" = "$rtreal" ] && continue
+    if check_system_bin "$b" >/dev/null; then
+      floor_ok operator "$b" || rc=1
+      continue
+    fi
+    pinned=0
+    if [ -f "$real" ]; then
+      h="$(sha256_of "$real")"
+      for pin in ${EXPECT_GROK_SHAS[@]+"${EXPECT_GROK_SHAS[@]}"}; do
+        [ "$pin" = "$h" ] && pinned=1
+      done
+    fi
+    if [ "$pinned" = 1 ]; then
+      say "operator grok $b is user-owned, pinned by sha256 (point in time, not counted toward the floor)"
+      floor_ok operator "$b" || rc=1
     else
-      say "enforced hooks inactive: $b is Grok $v, older than the reviewed floor $MIN_GROK"
-      rc=1
+      say "WARNING: operator grok $b is user-owned and unpinned: not trusted, version not read, not counted toward the floor (runtime sessions use the runtime grok)"
     fi
   done
   return "$rc"
@@ -498,6 +556,28 @@ check_entry() {
   return 0
 }
 
+# The root-owned record --install-hooks writes last: exactly three lines,
+# schema=1, hooks_sha256=<hex>, node_sha256=<hex>. The installed files must
+# still match it, so --check (and bootstrap) need no pins on the command line.
+record_body() { printf 'schema=1\nhooks_sha256=%s\nnode_sha256=%s\n' "$1" "$2"; }
+check_record() {
+  local p="$HOOK_ROOT/grok-hooks.record" have
+  [ -f "$p" ] && [ ! -L "$p" ] || return 1
+  have="$(cat -- "$p")"
+  if [ "$have" != "$(record_body "$1" "$2")" ]; then
+    if ! printf '%s\n' "$have" | grep -Eq '^schema=1$' \
+      || [ "$(printf '%s\n' "$have" | grep -Ec '^(schema=1|hooks_sha256=[0-9a-f]{64}|node_sha256=[0-9a-f]{64})$')" != 3 ] \
+      || [ "$(printf '%s\n' "$have" | wc -l)" != 3 ]; then
+      say "enforced hooks inactive or unsafe: $p is malformed"
+    else
+      say "enforced hooks inactive or unsafe: installed hooks or node differ from $p (manifest $1, node $2)"
+    fi
+    return 1
+  fi
+  say "hook runtime: matches $p"
+  return 0
+}
+
 # Returns 0 when the hook runtime matches the manifest.
 check_hook_runtime() {
   local rc=0 e kind rel want p t envbin=/usr/bin/env
@@ -531,6 +611,7 @@ check_hook_runtime() {
       say "enforced hooks inactive or unsafe: hook manifest $m does not match --expect-hooks-sha256 $EXPECT_HOOKS_SHA"
       rc=1
     fi
+    check_record "$m" "$(sha256_of "$HOOK_ROOT/bin/node")" || rc=1
   fi
   return "$rc"
 }
@@ -578,6 +659,14 @@ install_hooks() {
         install -m "0$want" ${own[@]+"${own[@]}"} "$real" "$tmp"
         mv -f -- "$tmp" "$p"
         say "copied node $real -> $p (sha256 $(sha256_of "$p"))"
+        ;;
+      record)
+        [ ! -L "$p" ] || rm -f -- "$p"
+        record_body "$m" "$EXPECT_NODE_SHA" > "$WORK/record"
+        tmp="$(mktemp "$(dirname "$p")/.record.XXXXXX")"
+        install -m "0$want" ${own[@]+"${own[@]}"} "$WORK/record" "$tmp"
+        mv -f -- "$tmp" "$p"
+        say "wrote $p (mode $want)"
         ;;
       file)
         f="$(basename "$rel")"
@@ -641,7 +730,7 @@ case "$MODE" in
       if check_hooks_active; then
         say "enforced hooks active"
       else
-        say "enforced hooks inactive. Owner steps: run Grok $MIN_GROK or later everywhere (bind the agent runtime's grok to it too), and sudo bash $0 --install-hooks --node <node> --hooks-src <dir> --expect-hooks-sha256 <reviewed sha256>"
+        say "enforced hooks inactive. Owner steps: bind a root-owned Grok $MIN_GROK or later in $RUNTIME_BINDING (the runtime's reviewed re-provision), and sudo bash $0 --install-hooks --node <node> --hooks-src <dir> --expect-hooks-sha256 <reviewed sha256>"
         rc=1
       fi
     fi
