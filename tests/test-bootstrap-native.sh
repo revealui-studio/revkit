@@ -426,6 +426,24 @@ if [ "$rc" = 0 ] && grep -qx '// generated-by-revkit' "$stampdir/out/src.js" \
 else
   fail "projection stamp still depends on a default TMPDIR temp file (rc=$rc)"
 fi
+# A planned source that disappears before its write fails closed.
+gone="$(mktemp -d "$TEST_ROOT/gone.XXXXXX")"
+printf 'reviewed\n' > "$gone/src.js"
+printf 'publish\t%s\t%s\t%s\n' "$(sha256sum < "$gone/src.js" | cut -d ' ' -f 1)" "$gone/src.js" "$gone/out/src.js" > "$gone/plan"
+rm -f "$gone/src.js"
+mkdir -p "$gone/tmp"
+set +e
+REVKIT_APPLY_PLAN="$gone/plan" REVKIT_APPLY_TMP="$gone/tmp" bash --noprofile --norc -c '
+  . "$1/shell/lib/native-home.sh"
+  revkit_copy_file "$2/src.js" "$2/out/src.js"
+' bash "$FIXTURE_SOURCE" "$gone" > "$gone/log" 2>&1
+rc=$?
+set -e
+if [ "$rc" = 2 ] && [ ! -e "$gone/out" ] && grep -q 'disappeared before it was published' "$gone/log"; then
+  pass "a planned source that disappears before its write fails closed"
+else
+  fail "a vanished planned source only warned (rc=$rc)"
+fi
 # Plan snapshot: a same-uid rewrite of the plan file after preflight, paired
 # with matching new source bytes, cannot change what apply publishes. A node
 # shim runs inside the write steps (the M-4 node --check) and does the rewrite.
@@ -465,6 +483,31 @@ EOF
     fail "plan rewrite after preflight was not contained (plan rc=$rc apply rc=$pr_rc)"
   fi
   cp "$TEST_ROOT/session-start.pr-keep" "$PR_SS"
+  # A planned hook removed during apply (the M-4 step then skips it) fails
+  # the apply instead of finishing without it.
+  PG="$(new_home)"
+  PG_PLAN="$TEST_ROOT/gone-plan.txt"
+  rc="$(CLAUDE_LOG="$PG/claude.log" SUDO_LOG="$PG/sudo.log" BIN="$PG/bin" save_plan "$PG/home" "$PG_PLAN")"
+  cat > "$PG/bin/node" << EOF
+#!/bin/bash
+n=\$(( \$(cat "$PG/node-count" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "\$n" > "$PG/node-count"
+[ "\$n" != 3 ] || mv "$PR_SS" "$TEST_ROOT/session-start.gone"
+exec "$REAL_NODE" "\$@"
+EOF
+  chmod +x "$PG/bin/node"
+  : > "$PG/claude.log"
+  : > "$PG/sudo.log"
+  out="$(CLAUDE_LOG="$PG/claude.log" SUDO_LOG="$PG/sudo.log" BIN="$PG/bin" \
+    run_lib "$PG/home" apply "$CFG" "$PG_PLAN" "$(sha256sum < "$PG_PLAN" | cut -d ' ' -f 1)")"
+  pg_rc="${out%%$'\n'*}"
+  [ -e "$PR_SS" ] || mv "$TEST_ROOT/session-start.gone" "$PR_SS"
+  if [ "$rc" = 0 ] && [ "$pg_rc" = 2 ] && [ ! -e "$PG/home/.revealui/hooks/session-start.js" ] \
+    && printf '%s\n' "$out" | grep -q 'planned file was not published'; then
+    pass "a planned hook removed during apply fails the apply"
+  else
+    fail "apply finished without a planned hook (plan rc=$rc apply rc=$pg_rc)"
+  fi
 else
   fail "node is required for the plan snapshot test"
 fi

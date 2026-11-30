@@ -326,6 +326,30 @@ revkit_link_snapshot() {
   printf '%s\n' "$snap"
 }
 
+# True when the reviewed plan snapshot holds a record for src and dest.
+revkit_plan_lists() {
+  awk -F '\t' -v src="$1" -v dest="$2" '
+    $3 == src && $4 == dest { found = 1 }
+    END { exit found ? 0 : 1 }
+  ' "$REVKIT_APPLY_PLAN"
+}
+
+# Every record of the given kinds in the reviewed plan must have been
+# published by now. A planned file that was skipped for any reason (a source
+# that vanished, a missing tool, a tree that lost a file) fails the apply.
+revkit_apply_require_published() {
+  local kinds="$1" missing
+  [ -n "${REVKIT_APPLY_PLAN:-}" ] && [ -n "${REVKIT_APPLY_TMP:-}" ] || return 0
+  touch -- "$REVKIT_APPLY_TMP/published" || return 2
+  missing="$(grep -E "^(${kinds})"$'\t' "$REVKIT_APPLY_PLAN" | LC_ALL=C sort -u \
+    | LC_ALL=C comm -23 - <(LC_ALL=C sort -u -- "$REVKIT_APPLY_TMP/published"))" || true
+  if [ -n "$missing" ]; then
+    printf 'revkit control layer refused: planned file was not published: %s\n' \
+      "$(printf '%s\n' "$missing" | head -n 1 | cut -f 3)" >&2
+    return 2
+  fi
+}
+
 # Copy a text file. An existing target with no projection marker is backed
 # up before a different body is written. A marked target may be replaced.
 revkit_copy_file() {
@@ -336,6 +360,12 @@ revkit_copy_file() {
     return 0
   fi
   if [ ! -f "$src" ]; then
+    # A file the reviewed plan lists must be published. Its source vanishing
+    # after review fails the apply instead of skipping with a warning.
+    if [ -n "${REVKIT_APPLY_PLAN:-}" ] && revkit_plan_lists "$src" "$dest"; then
+      printf 'revkit control layer refused: planned source %s disappeared before it was published\n' "$src" >&2
+      exit 2
+    fi
     printf '  WARNING: missing %s\n' "$src" >&2
     return 0
   fi
@@ -642,9 +672,15 @@ revkit_control_layer_steps() {
   revkit_install_m4
   revkit_project_grok_adapter
   revkit_project_claude_adapter
+  if [ "${DRY_RUN:-0}" -ne 1 ]; then
+    revkit_apply_require_published 'publish|seed' || exit 2
+  fi
 
   echo "[9] Wiring fleet rules via revcon (editor revealui; extra editors from REVKIT_LINK_EDITORS)..."
   revkit_link_fleet
+  if [ "${DRY_RUN:-0}" -ne 1 ]; then
+    revkit_apply_require_published 'publish|seed|exec|profile' || exit 2
+  fi
 }
 
 revkit_control_layer_refuse() {
