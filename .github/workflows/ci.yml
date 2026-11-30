@@ -191,6 +191,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan for private paths and credentials
+        env:
+          # Fail-closed: the script exits 2 in GitHub Actions if this is empty.
+          # Owner must set the org secret PRIVATE_LEAK_PATTERNS before merge.
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
         run: bash scripts/check-no-private-leaks.sh
       - name: Fail on tracked binary archives
         run: |
@@ -238,6 +242,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Run audit remediation tests
+        env:
+          # Fail-closed: the script exits 2 in GitHub Actions if this is empty.
+          # Owner must set the org secret PRIVATE_LEAK_PATTERNS before merge.
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
         run: bash tests/test-audit-fixes.sh
 
   test-rfg-env:
@@ -362,6 +370,17 @@ jobs:
           persist-credentials: false
       - name: Run pre-push hook tests
         run: bash tests/test-pre-push-hook.sh
+
+  test-check-client-leaks:
+    # Secret-backed literal scanner. Placeholder patterns only.
+    name: tests/test-check-client-leaks.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Run client-leak scanner tests
+        run: bash tests/test-check-client-leaks.sh
 
   test-check-no-client-names:
     # Layer B watchlist gate: file scan stays the default, commit-message
