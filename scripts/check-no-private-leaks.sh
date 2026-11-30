@@ -43,7 +43,7 @@ PATTERNS=(
   # and gitleaks uses the default ruleset, so a bare token in docs/config
   # (*.md/*.yml/*.json/*.toml) slipped all three gates. This scanner runs over
   # ALL file types, closing that blind spot. Quote-split (j""oshu) so the
-  # GAP-116 workflow — which greps the literal token over *.sh — does not
+  # GAP-116 workflow - which greps the literal token over *.sh - does not
   # match this scanner's own source. \b keeps it from matching the full
   # joshua[-]v-dev form caught by lit-username above.
   "bare-username|j""oshu\\b|bare developer account-name token; use a placeholder"
@@ -51,7 +51,8 @@ PATTERNS=(
   "abs-windows-user|[Cc]:[\\\\/]Users[\\\\/][A-Za-z0-9_-]+|absolute Windows user path (C:\\\\Users\\\\<name>)"
   "abs-wsl-windows-user|/mnt/[a-z]/Users/[A-Za-z0-9_-]+|WSL mount of a Windows user path (/mnt/c/Users/<name>)"
   "private-jv-repo|[~/][A-Za-z][A-Za-z0-9._-]*/\\.jv|private planning checkout under a named fleet directory"
-  "private-jv-name|revealui-jv|private repo name (revealui-jv)"
+  # private-jv-name (the exact GitHub repo identifier) is not committed.
+  # CI loads it from PRIVATE_LEAK_PATTERNS. See the loader below.
   "lts-drive|/mnt/[Ee]/|LTS drive mount path (WSL /mnt/e or /mnt/E)"
   # Windows face of the LTS drive (E: -> /mnt/e). This is a cross-platform
   # repo with a large PowerShell/docs surface where the WSL mount form never
@@ -73,6 +74,52 @@ PATTERNS=(
   "internal-coord-hub|internal coordination ""hub|prose reference to the private planning repo; use a neutral term"
 )
 
+# Additional patterns from the org Actions secret PRIVATE_LEAK_PATTERNS, an
+# explicit file, or a gitignored local file. Format: one tag|ERE_regex|reason
+# line per line. Comments starting with # and blank lines are skipped. The
+# committed array above must not contain the private repository identifier.
+# That value lives only in the secret or the local file. Do not print the
+# loaded lines.
+load_private_leak_patterns() {
+  local line lineno=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    lineno=$((lineno + 1))
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    case "$line" in
+      *'|'*'|'*) ;;
+      *)
+        echo "[leak-check] error: PRIVATE_LEAK_PATTERNS line ${lineno} is not tag|regex|reason." >&2
+        exit 2
+        ;;
+    esac
+    PATTERNS+=("$line")
+    extra_count=$((extra_count + 1))
+  done
+}
+
+extra_count=0
+if [[ -n "${PRIVATE_LEAK_PATTERNS:-}" ]]; then
+  load_private_leak_patterns <<< "${PRIVATE_LEAK_PATTERNS}"
+fi
+if [[ -n "${PRIVATE_LEAK_PATTERNS_FILE:-}" ]]; then
+  if [[ ! -f "${PRIVATE_LEAK_PATTERNS_FILE}" ]]; then
+    echo "[leak-check] error: PRIVATE_LEAK_PATTERNS_FILE not found." >&2
+    exit 2
+  fi
+  load_private_leak_patterns < "${PRIVATE_LEAK_PATTERNS_FILE}"
+fi
+if [[ -f "$REPO_ROOT/.private-leak-patterns.local" ]]; then
+  load_private_leak_patterns < "$REPO_ROOT/.private-leak-patterns.local"
+fi
+
+if [[ "${GITHUB_ACTIONS:-}" == "true" && "${PRIVATE_LEAK_ALLOW_EMPTY:-}" != "1" && "$extra_count" -eq 0 ]]; then
+  echo "[leak-check] error: PRIVATE_LEAK_PATTERNS is missing or empty." >&2
+  echo "[leak-check] CI fails closed until the org Actions secret PRIVATE_LEAK_PATTERNS is set and visible to this repo." >&2
+  exit 2
+fi
+
 # Directories / file globs to exclude from the scan.
 # Includes common gitignored build/dev-shell artifact dirs so the script
 # behaves the same locally (pre-push) and on a fresh CI checkout. Rust
@@ -88,7 +135,7 @@ EXCLUDE_FILES=(
 )
 
 # Note: `settings.local.json` and `.leakignore` are intentionally NOT in
-# EXCLUDE_FILES — both were flagged in Codex P2 review on revdev#55:
+# EXCLUDE_FILES - both were flagged in Codex P2 review on revdev#55:
 #
 #   - settings.local.json: a basename exclusion would silently allow an
 #     accidentally-committed local settings file (a likely place for
@@ -99,7 +146,7 @@ EXCLUDE_FILES=(
 #   - .leakignore: excluding the allowlist file means any private path
 #     or credential pasted into an entry or reason comment is never
 #     examined, even though the file ships in the public repo. Now
-#     scanned — keep .leakignore entries to path-globs + tags only.
+#     scanned - keep .leakignore entries to path-globs + tags only.
 
 
 if ! command -v grep >/dev/null 2>&1; then
@@ -148,7 +195,7 @@ is_ignored() {
   for i in "${!IGNORE_GLOBS[@]}"; do
     glob="${IGNORE_GLOBS[$i]}"
     tagspec="${IGNORE_TAGS[$i]}"
-    # Simple glob match — bash extglob via == with nocaseglob off.
+    # Simple glob match - bash extglob via == with nocaseglob off.
     # shellcheck disable=SC2053
     if [[ "$rel_path" == $glob ]]; then
       IFS=',' read -ra tagarr <<< "$tagspec"
@@ -231,7 +278,7 @@ for entry in "${PATTERNS[@]}"; do
         json_entries+=("{\"tag\":\"$tag\",\"file\":\"$file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
       fi
     else
-      printf '[LEAK:%s] %s:%s — %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
+      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
     fi
     violations=$((violations+1))
   done < <(grep -rEIn "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" 2>/dev/null || true)
@@ -242,9 +289,9 @@ if [[ -n "${LEAK_JSON:-}" ]]; then
 fi
 
 if (( violations > 0 )); then
-  [[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] FAIL — $violations violation(s). Fix before publishing." >&2
+  [[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] FAIL - $violations violation(s). Fix before publishing." >&2
   exit 1
 fi
 
-[[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] OK — no private paths detected across: ${SCAN_PATHS[*]}"
+[[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] OK - no private paths detected across: ${SCAN_PATHS[*]}"
 exit 0

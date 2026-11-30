@@ -100,3 +100,47 @@ for public_path in '~'/revealfleet/revealui '/renamed-fleet_2/docs' '$REVEALFLEE
 done
 rm -rf "$PRIVATE_FIXTURE"
 echo "private planning path cases passed"
+
+# Committed scanner sources must not carry a private-jv-name pattern line.
+# The tag may still appear in comments or .leakignore.
+if grep -E '^[[:space:]]*"private-jv-name\|' "$SCAN"; then
+  echo "committed scanner still has a private-jv-name pattern line" >&2
+  exit 1
+fi
+echo "committed private-jv-name pattern is absent"
+
+# Unit tests may run inside GitHub Actions. Do not inherit fail-closed.
+# The fail-closed path is tested explicitly below.
+SECRET_FIXTURE="$(mktemp -d)"
+# Fail closed when GITHUB_ACTIONS is set and no extra patterns were loaded.
+if GITHUB_ACTIONS=true PRIVATE_LEAK_ALLOW_EMPTY='' bash "$SCAN" "$SECRET_FIXTURE" > "$SECRET_FIXTURE/empty.txt" 2>&1; then
+  echo "expected exit 2 when GITHUB_ACTIONS is set and PRIVATE_LEAK_PATTERNS is empty" >&2
+  cat "$SECRET_FIXTURE/empty.txt" >&2
+  rm -rf "$SECRET_FIXTURE"
+  exit 1
+else
+  code=$?
+  if [[ "$code" -ne 2 ]]; then
+    echo "expected exit 2, got $code" >&2
+    cat "$SECRET_FIXTURE/empty.txt" >&2
+    rm -rf "$SECRET_FIXTURE"
+    exit 1
+  fi
+fi
+# A secret-supplied probe pattern is honored.
+printf 'probe-token-does-not-belong-in-git\n' > "$SECRET_FIXTURE/note.txt"
+if GITHUB_ACTIONS=true PRIVATE_LEAK_PATTERNS='probe-tag|probe-token-does-not-belong-in-git|probe pattern from secret' \
+  bash "$SCAN" "$SECRET_FIXTURE/note.txt" > "$SECRET_FIXTURE/hit.txt" 2>&1; then
+  echo "secret-supplied probe pattern was not detected" >&2
+  cat "$SECRET_FIXTURE/hit.txt" >&2
+  rm -rf "$SECRET_FIXTURE"
+  exit 1
+fi
+if ! grep -q 'probe-tag' "$SECRET_FIXTURE/hit.txt"; then
+  echo "secret-supplied probe tag missing from output" >&2
+  cat "$SECRET_FIXTURE/hit.txt" >&2
+  rm -rf "$SECRET_FIXTURE"
+  exit 1
+fi
+rm -rf "$SECRET_FIXTURE"
+echo "PRIVATE_LEAK_PATTERNS loader cases passed"

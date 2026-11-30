@@ -191,6 +191,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan for private paths and credentials
+        env:
+          # Fail-closed: the script exits 2 in GitHub Actions if this is empty.
+          # Owner must set the org secret PRIVATE_LEAK_PATTERNS before merge.
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
         run: bash scripts/check-no-private-leaks.sh
       - name: Fail on tracked binary archives
         run: |
@@ -238,6 +242,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Run audit remediation tests
+        env:
+          # Fail-closed: the script exits 2 in GitHub Actions if this is empty.
+          # Owner must set the org secret PRIVATE_LEAK_PATTERNS before merge.
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
         run: bash tests/test-audit-fixes.sh
 
   test-rfg-env:
