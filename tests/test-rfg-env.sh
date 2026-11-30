@@ -51,7 +51,47 @@ LD_PRESET_TOKEN="$FAKE_TOKEN" assert_launcher_denied "rfg env with pre-set token
 assert_launcher_denied "rfg (no args)" "$RFG"
 
 echo ""
+echo "--- Grok launch PATH: system dirs first ---"
+
+# Literal source text, not expansions.
+# shellcheck disable=SC2016
+if [ "$(grep -c 'exec "\$grok_bin"' "$RFG")" = 0 ] \
+  && [ "$(grep -c '^ *_rfg_exec_grok "\$grok_bin"' "$RFG")" = 2 ]; then
+  pass "every grok launch goes through _rfg_exec_grok"
+else
+  fail "a grok launch bypasses _rfg_exec_grok"
+fi
+mkdir -p "$TMP/planted" "$TMP/launch"
+printf '#!/bin/bash\nprintf "planted\\n" > "%s/launch/planted.log"\n' "$TMP" > "$TMP/planted/sh"
+chmod +x "$TMP/planted/sh"
+# shellcheck disable=SC2016
+printf '#!/bin/bash\nprintf "PATH=%%s\\n" "$PATH"\nsh -c '\''printf "hook ran\\n"'\''\n' > "$TMP/launch/grok"
+chmod +x "$TMP/launch/grok"
+# The inner script expands its own arguments.
+# shellcheck disable=SC2016
+launch_out="$(PATH="$TMP/planted:/usr/bin:/bin" /bin/bash --noprofile --norc -c '
+  eval "$(sed -n "/^_rfg_exec_grok() {/,/^}/p" "$1")"
+  _rfg_exec_grok "$2" arg
+' bash "$RFG" "$TMP/launch/grok" 2>&1)"
+if printf '%s\n' "$launch_out" | grep -qxF "PATH=/usr/bin:/bin:$TMP/planted:/usr/bin:/bin" \
+  && printf '%s\n' "$launch_out" | grep -qxF 'hook ran' \
+  && [ ! -e "$TMP/launch/planted.log" ]; then
+  pass "grok launches with PATH starting /usr/bin:/bin; a planted sh earlier on PATH never runs"
+else
+  fail "grok launch PATH lets a planted sh run"
+fi
+# Control: without the helper the planted sh does run, so the check is live.
+PATH="$TMP/planted:/usr/bin:/bin" "$TMP/launch/grok" >/dev/null 2>&1 || true
+if [ -e "$TMP/launch/planted.log" ]; then
+  pass "control: a planted sh first on PATH runs without the launch PATH fix"
+  rm -f "$TMP/launch/planted.log"
+else
+  fail "control did not reach the planted sh"
+fi
+
+echo ""
 echo "--- Static: no token-print / no eval-the-token teaching ---"
+
 
 if grep -nE "printf ['\"]export REVEALUI_MCP_TOKEN=|echo .*REVEALUI_MCP_TOKEN=" "$RFG"; then
   fail "rfg.sh still prints an export of REVEALUI_MCP_TOKEN"

@@ -204,6 +204,17 @@ resolve_grok() {
   printf '%s\n' "$REVEALFLEET_AGENT_EXECUTABLE"
 }
 
+# Launch grok with system tool dirs first, so a planted sh, env or node earlier
+# on the operator PATH cannot run in place of the real tool when grok spawns
+# /etc/grok hooks. The resolved grok path is absolute and unaffected.
+_rfg_exec_grok() {
+  local bin="$1"
+  shift
+  PATH="/usr/bin:/bin${PATH:+:$PATH}"
+  export PATH
+  exec "$bin" "$@"
+}
+
 # Integration base for new worktrees: origin/test when present, else origin/main.
 # Owner hardline 2026-07-21: never inherit a feature-branch HEAD as the worktree parent.
 _resolve_integration_ref() {
@@ -532,7 +543,7 @@ case "$cmd" in
     . "$envf"
     set +a
     _rfg_stamp_launch "$grok_bin"
-    exec "$grok_bin" "${open_extra[@]}"
+    _rfg_exec_grok "$grok_bin" "${open_extra[@]}"
     ;;
   -h | --help | help)
     sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
@@ -585,4 +596,4 @@ set -- "${RFG_GROK_ARGS[@]}"
 cd "$target"
 _load_grok_attach_lib && rfg_attach_grok_constitution && rfg_attach_grok_hooks "$target"
 _rfg_stamp_launch "$grok_bin"
-exec "$grok_bin" "$@"
+_rfg_exec_grok "$grok_bin" "$@"
