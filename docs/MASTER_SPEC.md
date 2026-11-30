@@ -10,7 +10,7 @@ staleness-status: FRESH
 
 **Last Updated:** 2026-09-13
 **Status:** Pre-1.0. Cross-platform foundation shipped (macOS + Linux + WSL2); surface stable for daily use, external-contributor onboarding is Phase C (see MASTER_PLAN)
-**Repo:** [RevealUIStudio/revkit](https://github.com/RevealUIStudio/revkit) (product name: RevealUI DevKit)
+**Repo:** [revealui-studio/revkit](https://github.com/revealui-studio/revkit) (product name: RevealUI DevKit)
 
 > Surface area, architecture, configuration model. Companion to [`MASTER_PLAN.md`](./MASTER_PLAN.md) (status + roadmap).
 

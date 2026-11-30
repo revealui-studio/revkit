@@ -20,7 +20,7 @@ this repo.
 
 Public-facing planning signals live here instead:
 
-- **Repo:** [RevealUIStudio/revkit](https://github.com/RevealUIStudio/revkit) (product name: RevealUI DevKit)
+- **Repo:** [revealui-studio/revkit](https://github.com/revealui-studio/revkit) (product name: RevealUI DevKit)
 - **Roadmap + capability status:** `docs/MASTER_SPEC.md` and `docs/tier-capabilities.md`
 - **Change history:** git log and GitHub releases
 

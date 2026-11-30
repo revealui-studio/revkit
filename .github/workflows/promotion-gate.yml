@@ -17,7 +17,7 @@ jobs:
   promotion-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: RevealUIStudio/.github/.github/actions/promotion-gate@092bb8d0dd0cb57e7aaa449399468a3cedf97b52
+      - uses: revealui-studio/.github/.github/actions/promotion-gate@e565179c7b3f52e74977229448b89d58708dab9b # test
         with:
           head_ref: ${{ github.head_ref }}
           head_repo: ${{ github.event.pull_request.head.repo.full_name }}

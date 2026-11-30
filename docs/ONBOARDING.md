@@ -22,10 +22,10 @@ into `.revealui` when `revcon` is present. Always preview first (`--dry-run`).
 
 ```bash
 # macOS / native Linux
-git clone https://github.com/RevealUIStudio/revkit.git
+git clone https://github.com/revealui-studio/revkit.git
 
 # WSL2 (clone into your Windows home so WSL reaches it via /mnt/c/)
-#   PowerShell:  cd $env:USERPROFILE; git clone https://github.com/RevealUIStudio/revkit.git .revealui
+#   PowerShell:  cd $env:USERPROFILE; git clone https://github.com/revealui-studio/revkit.git .revealui
 ```
 
 ## 2. Preview, then bootstrap

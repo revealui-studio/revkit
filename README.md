@@ -31,7 +31,7 @@ Do not run this on a customer machine or any host you do not want those changes 
 ### macOS / native Linux
 
 ```bash
-git clone https://github.com/RevealUIStudio/revkit.git
+git clone https://github.com/revealui-studio/revkit.git
 bash revkit/bootstrap.sh            # add --dry-run to preview
 ```
 
@@ -42,7 +42,7 @@ Clone to your Windows home so WSL can reach it via `/mnt/c/`:
 ```powershell
 # From PowerShell
 cd $env:USERPROFILE
-git clone https://github.com/RevealUIStudio/revkit.git .revealui
+git clone https://github.com/revealui-studio/revkit.git .revealui
 ```
 
 Then bootstrap from WSL:
