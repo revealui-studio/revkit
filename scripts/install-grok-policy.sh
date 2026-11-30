@@ -753,7 +753,7 @@ fi
 # rename under us): a private 0700 dir in the root-owned sticky /tmp.
 if [ "$IS_ROOT" = 1 ]; then
   [ -d /tmp ] && [ ! -L /tmp ] && [ -k /tmp ] || die "/tmp is not a sticky directory; refusing to make a work dir as root"
-  [ "$TEST_NONROOT" = "1" ] || [ "$(stat_uid /tmp)" = 0 ] || die "/tmp is not owned by root; refusing to make a work dir as root"
+  [ "$(stat_uid /tmp)" = 0 ] || die "/tmp is not owned by root; refusing to make a work dir as root"
   WORK="$(TMPDIR=/tmp mktemp -d /tmp/grok-policy.XXXXXX)" || die "cannot make a private work dir in /tmp"
   [ "$(stat_uid "$WORK")" = "$EUID" ] || die "work dir $WORK is not owned by the running account"
   [ "$(stat_mode "$WORK")" = 700 ] || die "work dir $WORK mode $(stat_mode "$WORK"), want 700"
