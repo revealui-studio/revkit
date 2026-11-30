@@ -672,9 +672,15 @@ mkdir -p "$LINK/fleet/revkit" "$LINK/fleet/revcon"
 cat > "$LINK/fleet/revcon/link.sh" << 'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${LINK_LOG:?}"
+printf 'self %s\n' "$0" >> "$LINK_LOG"
+printf 'read %s\n' "$(cat "${0%/*}/profiles/revealfleet/rules.md")" >> "$LINK_LOG"
 exit 0
 EOF
 chmod +x "$LINK/fleet/revcon/link.sh"
+mkdir -p "$LINK/fleet/revcon/base/revealui" "$LINK/fleet/revcon/profiles/revealfleet" "$LINK/fleet/revcon/profiles/revealui"
+printf 'base rule\n' > "$LINK/fleet/revcon/base/revealui/base.md"
+printf 'reviewed profile\n' > "$LINK/fleet/revcon/profiles/revealfleet/rules.md"
+printf 'native profile\n' > "$LINK/fleet/revcon/profiles/revealui/rules.md"
 export REVEALFLEET_ROOT="$LINK/fleet"
 export REVKIT_CLAUDE_ADAPTER=0
 unset REVKIT_LINK_EDITORS || true
@@ -700,6 +706,46 @@ else
   fail "requested editors rc=$rc editors='$editors'"
 fi
 unset REVKIT_LINK_EDITORS || true
+# P2-2: the linker runs from a hashed private snapshot, never the live path,
+# and its base tree and profiles are bound in the plan.
+LINK_PLAN="$TEST_ROOT/link-plan.txt"
+rc="$(save_plan "$LINK/home" "$LINK_PLAN")"
+lp_ok=1
+for want in base profiles/revealfleet profiles/revealui; do
+  case "$want" in
+    base) dir="$LINK/fleet/revcon/base" ;;
+    *) dir="$LINK/fleet/revcon/$want" ;;
+  esac
+  grep -q "$(printf '^profile\t[0-9a-f]\\{64\\}\t%s\trevcon/%s$' "$dir" "$want")" "$LINK_PLAN" || lp_ok=0
+done
+if [ "$rc" = 0 ] && [ "$lp_ok" = 1 ]; then
+  pass "plan binds the revcon base tree and every selected profile by digest"
+else
+  fail "plan does not hash the revcon link profiles (rc=$rc)"
+fi
+: > "$LINK_LOG"
+out="$(run_layer "$LINK/home")"
+rc="${out%%$'\n'*}"
+selfs="$(grep '^self ' "$LINK_LOG" | sort -u)"
+if [ "$rc" = 0 ] && [ -n "$selfs" ] \
+  && ! printf '%s\n' "$selfs" | grep -qxF "self $LINK/fleet/revcon/link.sh" \
+  && [ "$(printf '%s\n' "$selfs" | wc -l)" = 1 ] \
+  && [ ! -e "${selfs#self }" ] \
+  && grep -qx 'read reviewed profile' "$LINK_LOG"; then
+  pass "apply runs the hashed link.sh copy with its profiles, never the live path"
+else
+  fail "linker did not run from the private snapshot (rc=$rc)"
+fi
+rc="$(save_plan "$LINK/home" "$LINK_PLAN")"
+printf 'edited after review\n' > "$LINK/fleet/revcon/profiles/revealfleet/rules.md"
+: > "$LINK_LOG"
+out="$(run_lib "$LINK/home" apply "$CFG" "$LINK_PLAN" "$(sha256sum < "$LINK_PLAN" | cut -d ' ' -f 1)")"
+if [ "$rc" = 0 ] && [ "${out%%$'\n'*}" = 2 ] && [ ! -s "$LINK_LOG" ]; then
+  pass "a revcon profile changed after review refuses apply before the linker runs"
+else
+  fail "a changed revcon profile was not refused (rc=${out%%$'\n'*})"
+fi
+printf 'reviewed profile\n' > "$LINK/fleet/revcon/profiles/revealfleet/rules.md"
 unset REVEALFLEET_ROOT
 
 # --- pre-existing user files are not destroyed ---

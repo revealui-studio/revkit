@@ -218,10 +218,11 @@ revkit_stamp_projection() {
 
 # Content binding. A plan lists one record per published file:
 #   <kind> TAB <sha256 of the source bytes> TAB <source> TAB <destination>
-# kind is publish (projected copy), seed (Grok config seed) or exec (the fleet
-# linker run in place). Apply copies each source into a private temp
-# directory, hashes the copy, requires that exact record in the reviewed plan,
-# and writes from the copy, so bytes changed after review are refused.
+# kind is publish (projected copy), seed (Grok config seed), exec (the fleet
+# linker, per target) or profile (a revcon base or profile tree digest). Apply
+# copies each source into a private temp directory, hashes the copy, requires
+# that exact record in the reviewed plan, and writes or runs only the copy, so
+# bytes changed after review are refused.
 revkit_sha256() {
   sha256sum < "$1" | cut -d ' ' -f 1
 }
@@ -251,11 +252,78 @@ revkit_publish_source() {
   copy="$dir/${src##*/}"
   cp -- "$src" "$copy" || return 2
   record="$(printf '%s\t%s\t%s\t%s' "$kind" "$(revkit_sha256 "$copy")" "$src" "$dest")"
-  if ! grep -qxF -- "$record" "$REVKIT_APPLY_PLAN"; then
+  if ! revkit_require_record "$record"; then
     printf 'revkit control layer refused: %s for %s differs from the reviewed plan\n' "$src" "$dest" >&2
     return 2
   fi
   printf '%s\n' "$copy"
+}
+
+# A record must appear verbatim in the reviewed plan snapshot. Each match is
+# noted as published, so apply can prove that every planned record was used.
+revkit_require_record() {
+  grep -qxF -- "$1" "$REVKIT_APPLY_PLAN" || return 1
+  printf '%s\n' "$1" >> "$REVKIT_APPLY_TMP/published"
+}
+
+# Digest of a directory tree: every entry with its type (symlink targets
+# included) plus the sha256 of every regular file, in byte order. An absent
+# directory digests as the word absent, so absence is bound too.
+revkit_tree_sha() {
+  local d="$1"
+  if [ ! -d "$d" ] || [ -L "$d" ]; then
+    printf 'absent\n'
+    return 0
+  fi
+  (
+    cd -- "$d" || exit 2
+    LC_ALL=C find . -mindepth 1 \( -type l -printf 'l %p %l\n' -o -type f -printf 'f %p\n' -o -printf '%y %p\n' \) \
+      | LC_ALL=C sort
+    LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum --
+  ) | sha256sum | cut -d ' ' -f 1
+}
+
+# The revcon content the linker reads: its base tree and each selected
+# profile, resolved the way link.sh resolves them (a private profile root
+# wins over the in-repo one). Prints name TAB directory.
+revkit_link_inputs() {
+  local revcon="$1" p
+  shift
+  printf 'base\t%s\n' "$revcon/base"
+  for p in "$@"; do
+    if [ -n "${REVCON_PRIVATE_PROFILES_DIR:-}" ] && [ -d "$REVCON_PRIVATE_PROFILES_DIR/$p" ]; then
+      printf 'profiles/%s\t%s\n' "$p" "$REVCON_PRIVATE_PROFILES_DIR/$p"
+    else
+      printf 'profiles/%s\t%s\n' "$p" "$revcon/profiles/$p"
+    fi
+  done
+}
+
+# Apply side: copy link.sh, its base tree and every selected profile into one
+# private revcon snapshot, hash the copies, and require each record. Prints
+# the snapshot root. The linker then runs only from that snapshot.
+revkit_link_snapshot() {
+  local link_sh="$1" snap name dir rec
+  shift
+  snap="$REVKIT_APPLY_TMP/revcon"
+  if [ -d "$snap" ]; then
+    printf '%s\n' "$snap"
+    return 0
+  fi
+  mkdir -m 0700 -- "$snap" || return 2
+  cp -- "$link_sh" "$snap/link.sh" || return 2
+  mkdir -p -- "$snap/profiles" || return 2
+  while IFS=$'\t' read -r name dir; do
+    if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+      cp -R -- "$dir" "$snap/$name" || return 2
+    fi
+    rec="$(printf 'profile\t%s\t%s\t%s' "$(revkit_tree_sha "$snap/$name")" "$dir" "revcon/$name")"
+    revkit_require_record "$rec" || {
+      printf 'revkit control layer refused: revcon %s at %s differs from the reviewed plan\n' "$name" "$dir" >&2
+      return 2
+    }
+  done < <(revkit_link_inputs "${link_sh%/*}" "$@")
+  printf '%s\n' "$snap"
 }
 
 # Copy a text file. An existing target with no projection marker is backed
@@ -441,8 +509,8 @@ revkit_project_claude_adapter() {
 }
 
 revkit_link_fleet() {
-  local link_sh repo rest profiles_csv mode target_dir editor
-  local -a profile_args editors
+  local link_sh repo rest profiles_csv mode target_dir editor p entry
+  local -a profile_args editors _profiles
   if [ -z "${REVEALFLEET_ROOT:-}" ] && [ -n "${_FLEET_PIN:-}" ]; then
     REVEALFLEET_ROOT="$_FLEET_PIN"
   fi
@@ -489,6 +557,17 @@ revkit_link_fleet() {
     done
   fi
 
+  # Every profile any target selects, once, in first-seen order.
+  local -a all_profiles=()
+  local seen
+  for entry in "${fleet_targets[@]}"; do
+    rest="${entry#*:}"
+    IFS=',' read -ra _profiles <<< "${rest%%:*}"
+    for p in "${_profiles[@]}"; do
+      case " ${all_profiles[*]-} " in *" $p "*) ;; *) all_profiles+=("$p") ;; esac
+    done
+  done
+  local snap="" run_sh="$link_sh" listed=0
   for entry in "${fleet_targets[@]}"; do
     repo="${entry%%:*}"
     rest="${entry#*:}"
@@ -502,8 +581,19 @@ revkit_link_fleet() {
       printf '  [skip] %s not found at %s\n' "$repo" "$target_dir"
       continue
     fi
+    # The base tree and every selected profile are listed once, at the first
+    # target that runs, with a digest of their full contents.
+    if [ "${DRY_RUN:-0}" -eq 1 ] && [ "$listed" -eq 0 ]; then
+      listed=1
+      while IFS=$'\t' read -r seen p; do
+        case "$p$seen" in
+          *[[:cntrl:]]*) printf 'revkit control layer refused: control character in a revcon path\n' >&2; exit 2 ;;
+        esac
+        printf '  [dry-run] would link revcon %s from %s\n' "$seen" "$p"
+        printf 'profile\t%s\t%s\t%s\n' "$(revkit_tree_sha "$p")" "$p" "revcon/$seen"
+      done < <(revkit_link_inputs "$REVEALFLEET_ROOT/revcon" "${all_profiles[@]}")
+    fi
     profile_args=()
-    local p
     IFS=',' read -ra _profiles <<< "$profiles_csv"
     for p in "${_profiles[@]}"; do
       profile_args+=("--profile" "$p")
@@ -515,10 +605,19 @@ revkit_link_fleet() {
           "$editor" "$mode" "$repo"
         revkit_publish_record exec "$link_sh" "$target_dir" || exit 2
       else
-        # The linker runs in place (it reads its own profiles), so its bytes
-        # are checked against the reviewed plan immediately before each run.
-        revkit_publish_source exec "$link_sh" "$target_dir" >/dev/null || exit 2
-        bash "$link_sh" --target "$target_dir" --editor "$editor" --mode "$mode" \
+        # The linker, its base tree and its profiles run from one private
+        # snapshot whose hashes the reviewed plan lists. The live link.sh is
+        # never executed; a private profile root is read only through that
+        # snapshot, so the linker runs with REVCON_PRIVATE_PROFILES_DIR unset.
+        if [ -z "$snap" ]; then
+          snap="$(revkit_link_snapshot "$link_sh" "${all_profiles[@]}")" || exit 2
+          run_sh="$snap/link.sh"
+        fi
+        revkit_require_record "$(printf 'exec\t%s\t%s\t%s' "$(revkit_sha256 "$run_sh")" "$link_sh" "$target_dir")" || {
+          printf 'revkit control layer refused: %s for %s differs from the reviewed plan\n' "$link_sh" "$target_dir" >&2
+          exit 2
+        }
+        env -u REVCON_PRIVATE_PROFILES_DIR bash "$run_sh" --target "$target_dir" --editor "$editor" --mode "$mode" \
           "${profile_args[@]}" 2>&1 | sed 's/^/    /'
       fi
     done
