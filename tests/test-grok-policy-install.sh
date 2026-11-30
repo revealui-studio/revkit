@@ -14,6 +14,9 @@ fail() { echo "FAIL: $1"; FAIL=$((FAIL + 1)); }
 
 echo "=== test-grok-policy-install.sh ==="
 
+# The chain checks reject group writable dirs, so fixtures must not depend
+# on the caller umask (systemd user units default to 0002).
+umask 022
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 REVCON="$TMP/revcon"
