@@ -1,7 +1,7 @@
 name: Issue + PR Body Leak Scan
 
 # Thin caller. Logic for non-name rules is in the org-shared reusable workflow:
-#   RevealUIStudio/.github/.github/workflows/issue-leak-scan-reusable.yml
+#   revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml
 # Requires .gitleaks.issues.toml on this repo's default branch.
 #
 # Name rules are not in that toml. The client-name-bodies job runs
