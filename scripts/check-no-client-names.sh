@@ -10,12 +10,16 @@
 #   1. $CLIENT_NAME_WATCHLIST_FILE
 #   2. .client-name-watchlist.local under repo root
 #   3. $CLIENT_NAME_PATTERNS (newline or | separated)
+# With CLIENT_NAME_WATCHLIST_FILE_ONLY=1 only source 1 counts: the repo-local
+# file and CLIENT_NAME_PATTERNS are ignored, and an unset
+# CLIENT_NAME_WATCHLIST_FILE is exit 2. scripts/ci/green-checks.sh and the
+# watchlist CI job set it.
 #
-# If no watchlist: exit 2 (fail closed). A missing list is a setup error, never
-# a silent pass, so a laptop or pre-push run without the list cannot look green.
-# One opt-out, for public CI that has no secret: CLIENT_NAME_WATCHLIST_OPTIONAL=1
-# together with GITHUB_ACTIONS=true gives WARN + exit 0 (gate inactive). It is
-# refused anywhere else, and CLIENT_NAME_WATCHLIST_REQUIRED=1 always wins.
+# If no watchlist: exit 2 (fail closed), everywhere, CI included. There is no
+# opt-out. A missing list is a setup error, never a silent pass. Public CI
+# writes the org secret to a private file and points CLIENT_NAME_WATCHLIST_FILE
+# at it (.github/workflows/check-no-client-names.yml).
+# CLIENT_NAME_WATCHLIST_REQUIRED=1 is accepted and is the default behavior.
 # Layer A (bot daily org audit) still runs either way.
 #
 # The client-leak scanner stays. It loads CLIENT_LEAK_PATTERNS (local
@@ -23,7 +27,7 @@
 # fails closed in CI when that secret is missing. Use this gate for a
 # separate operator term list. Never commit either list.
 #
-# Exit 0 on clean (or inactive under the CI opt-out). Exit 1 on any violation.
+# Exit 0 on clean. Exit 1 on any violation.
 # Exit 2 on setup error, including a missing watchlist.
 #
 # Usage:
@@ -71,17 +75,15 @@ usage: bash scripts/check-no-client-names.sh [options] [<path>...]
 
 Environment:
   CLIENT_NAME_WATCHLIST_FILE, .client-name-watchlist.local, CLIENT_NAME_PATTERNS
-  CLIENT_NAME_WATCHLIST_REQUIRED=1   Exit 2 when no watchlist is loaded (the
-                                     default; also overrides the opt-out).
-  CLIENT_NAME_WATCHLIST_OPTIONAL=1   Public CI only (needs GITHUB_ACTIONS=true):
-                                     no watchlist is WARN and exit 0.
+  CLIENT_NAME_WATCHLIST_FILE_ONLY=1  Load only CLIENT_NAME_WATCHLIST_FILE.
+  CLIENT_NAME_WATCHLIST_REQUIRED=1   Accepted; a missing watchlist is always exit 2.
   SCAN_COMMIT_MESSAGES=1             Same as passing --commits.
   CLIENT_NAME_COMMIT_RANGE           Default rev-range when --commits omits one.
   CLIENT_NAME_PR_TITLE               Also scan this pull-request title in --commits mode.
   LEAK_JSON=1                        One-line JSON summary.
 
-Exit 0 clean, or inactive under the CI opt-out. Exit 1 violation.
-Exit 2 setup error. No watchlist: exit 2, unless the CI opt-out applies.
+Exit 0 clean. Exit 1 violation. Exit 2 setup error.
+No watchlist: exit 2. There is no opt-out.
 EOF
 }
 
@@ -212,6 +214,11 @@ load_patterns_from_file() {
   done < "$file"
 }
 
+if [[ "${CLIENT_NAME_WATCHLIST_FILE_ONLY:-}" == "1" && -z "${CLIENT_NAME_WATCHLIST_FILE:-}" ]]; then
+  echo "[client-name-check] error: CLIENT_NAME_WATCHLIST_FILE_ONLY=1 needs CLIENT_NAME_WATCHLIST_FILE; the gate fails closed (exit 2)" >&2
+  exit 2
+fi
+
 if [[ -n "${CLIENT_NAME_WATCHLIST_FILE:-}" ]]; then
   if [[ ! -f "$CLIENT_NAME_WATCHLIST_FILE" ]]; then
     echo "[client-name-check] error: CLIENT_NAME_WATCHLIST_FILE not found: $CLIENT_NAME_WATCHLIST_FILE" >&2
@@ -220,11 +227,11 @@ if [[ -n "${CLIENT_NAME_WATCHLIST_FILE:-}" ]]; then
   load_patterns_from_file "$CLIENT_NAME_WATCHLIST_FILE"
   WATCHLIST_SOURCE="CLIENT_NAME_WATCHLIST_FILE=$CLIENT_NAME_WATCHLIST_FILE"
   WATCHLIST_FILE_SKIP="$CLIENT_NAME_WATCHLIST_FILE"
-elif [[ -f "$REPO_ROOT/.client-name-watchlist.local" ]]; then
+elif [[ "${CLIENT_NAME_WATCHLIST_FILE_ONLY:-}" != "1" && -f "$REPO_ROOT/.client-name-watchlist.local" ]]; then
   load_patterns_from_file "$REPO_ROOT/.client-name-watchlist.local"
   WATCHLIST_SOURCE="$REPO_ROOT/.client-name-watchlist.local"
   WATCHLIST_FILE_SKIP="$REPO_ROOT/.client-name-watchlist.local"
-elif [[ -n "${CLIENT_NAME_PATTERNS:-}" ]]; then
+elif [[ "${CLIENT_NAME_WATCHLIST_FILE_ONLY:-}" != "1" && -n "${CLIENT_NAME_PATTERNS:-}" ]]; then
   # Newline or | separated.
   _tmp="${CLIENT_NAME_PATTERNS}"
   if [[ "$_tmp" == *$'\n'* ]]; then
@@ -249,28 +256,13 @@ elif [[ -n "${CLIENT_NAME_PATTERNS:-}" ]]; then
 fi
 
 if [[ ${#PATTERNS[@]} -eq 0 ]]; then
-  if [[ "${CLIENT_NAME_WATCHLIST_REQUIRED:-}" == "1" ]]; then
-    echo "[client-name-check] error: no watchlist loaded and CLIENT_NAME_WATCHLIST_REQUIRED=1" >&2
+  echo "[client-name-check] error: no watchlist loaded; the gate fails closed (exit 2)" >&2
+  if [[ "${CLIENT_NAME_WATCHLIST_FILE_ONLY:-}" == "1" ]]; then
+    echo "[client-name-check] CLIENT_NAME_WATCHLIST_FILE has no terms: ${CLIENT_NAME_WATCHLIST_FILE:-}" >&2
+  else
     echo "[client-name-check] set CLIENT_NAME_WATCHLIST_FILE, add .client-name-watchlist.local, or CLIENT_NAME_PATTERNS" >&2
-    exit 2
   fi
-  if [[ "${CLIENT_NAME_WATCHLIST_OPTIONAL:-}" != "1" ]]; then
-    echo "[client-name-check] error: no watchlist loaded; the gate fails closed (exit 2)" >&2
-    echo "[client-name-check] set CLIENT_NAME_WATCHLIST_FILE, add .client-name-watchlist.local, or CLIENT_NAME_PATTERNS" >&2
-    exit 2
-  fi
-  if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
-    echo "[client-name-check] error: CLIENT_NAME_WATCHLIST_OPTIONAL=1 is only for public CI (GITHUB_ACTIONS=true); refusing here" >&2
-    exit 2
-  fi
-  echo "[client-name-check] WARN: no watchlist found; gate inactive (exit 0, CI opt-out CLIENT_NAME_WATCHLIST_OPTIONAL=1)." >&2
-  echo "[client-name-check] Layer A (bot daily org audit) still runs. To activate Layer B:" >&2
-  echo "[client-name-check]   copy templates/client-name-watchlist.example -> .client-name-watchlist.local" >&2
-  echo "[client-name-check]   or set CLIENT_NAME_WATCHLIST_FILE / CLIENT_NAME_PATTERNS" >&2
-  if [[ -n "${LEAK_JSON:-}" ]]; then
-    printf '{"violations":0,"inactive":true,"entries":[]}\n'
-  fi
-  exit 0
+  exit 2
 fi
 
 # A watchlist file inside the scan tree contains the terms on purpose.

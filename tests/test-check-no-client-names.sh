@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # File scan stays the default. Commit-message mode, the commit-msg helper,
-# the fail-closed default and the CI opt-out use placeholder patterns only.
+# the fail-closed default, the pre-push private list and the CI secret file
+# use placeholder patterns only.
 
 set -euo pipefail
 
@@ -18,9 +19,9 @@ absent_prefix=zzclientgate
 absent_suffix=placeholder
 ABSENT="${absent_prefix}${absent_suffix}"
 
-unset CLIENT_NAME_WATCHLIST_FILE CLIENT_NAME_PATTERNS CLIENT_NAME_WATCHLIST_REQUIRED CLIENT_NAME_WATCHLIST_OPTIONAL GITHUB_ACTIONS || true
-# The public CI opt-out, for the inactive cases only.
-CI_OPTOUT=(env CLIENT_NAME_WATCHLIST_OPTIONAL=1 GITHUB_ACTIONS=true)
+unset CLIENT_NAME_WATCHLIST_FILE CLIENT_NAME_PATTERNS CLIENT_NAME_WATCHLIST_REQUIRED CLIENT_NAME_WATCHLIST_OPTIONAL CLIENT_NAME_WATCHLIST_FILE_ONLY GITHUB_ACTIONS || true
+# The removed public CI opt-out. It must not change anything any more.
+OLD_OPTOUT=(env CLIENT_NAME_WATCHLIST_OPTIONAL=1 GITHUB_ACTIONS=true)
 unset CLIENT_NAME_COMMIT_RANGE CLIENT_NAME_PR_TITLE SCAN_COMMIT_MESSAGES LEAK_JSON GITHUB_BASE_REF || true
 
 TMP="$(mktemp -d)"
@@ -79,41 +80,157 @@ assert_lacks "$out" "gate inactive" "default run is never inactive"
 out="$(run_expect 2 bash "$SCAN" --commits 'definitely-missing..HEAD')"
 assert_has "$out" "fails closed" "commit mode without a watchlist fails closed before the range"
 
-out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_OPTIONAL=1 bash "$SCAN")"
-assert_has "$out" "only for public CI" "the opt-out is refused outside GitHub Actions"
+# There is no opt-out: the old CI opt-out variables change nothing.
+out="$(run_expect 2 "${OLD_OPTOUT[@]}" bash "$SCAN")"
+assert_has "$out" "fails closed" "the removed CI opt-out does not make the gate inactive"
+assert_lacks "$out" "gate inactive" "no inactive mode under the old opt-out"
 
-out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_OPTIONAL=1 GITHUB_ACTIONS=1 bash "$SCAN")"
-assert_has "$out" "only for public CI" "the opt-out needs GITHUB_ACTIONS=true exactly"
+out="$(run_expect 2 "${OLD_OPTOUT[@]}" bash "$SCAN" --commits 'definitely-missing..HEAD')"
+assert_has "$out" "fails closed" "commit mode under the old opt-out fails closed before the range"
 
-out="$(run_expect 2 "${CI_OPTOUT[@]}" CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN")"
-assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "required wins over the opt-out"
+out="$(run_expect 2 "${OLD_OPTOUT[@]}" LEAK_JSON=1 bash "$SCAN")"
+assert_lacks "$out" '"inactive":true' "no inactive JSON summary"
 
-out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$SCAN")"
-assert_has "$out" "gate inactive" "public CI opt-out without a watchlist stays inactive"
-assert_lacks "$out" "[LEAK:client-name]" "inactive file scan must not report hits"
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN")"
+assert_has "$out" "fails closed" "required mode without a watchlist fails closed"
 
-out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$SCAN" --commits 'definitely-missing..HEAD')"
-assert_has "$out" "gate inactive" "commit mode under the opt-out stays inactive even if the range is bad"
+# CLIENT_NAME_WATCHLIST_FILE_ONLY=1 accepts only CLIENT_NAME_WATCHLIST_FILE.
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_FILE_ONLY=1 bash "$SCAN")"
+assert_has "$out" "needs CLIENT_NAME_WATCHLIST_FILE" "file only mode without a file fails closed"
 
-out="$(run_expect 0 "${CI_OPTOUT[@]}" LEAK_JSON=1 bash "$SCAN" --commits 'definitely-missing..HEAD')"
-assert_has "$out" '"inactive":true' "inactive JSON flag"
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_FILE_ONLY=1 CLIENT_NAME_PATTERNS="$ABSENT" bash "$SCAN")"
+assert_has "$out" "needs CLIENT_NAME_WATCHLIST_FILE" "file only mode ignores CLIENT_NAME_PATTERNS"
 
-# The pre-push content gate never passes on a missing watchlist, even when the
-# caller exports the CI opt-out.
+fo="$TMP/fo"
+mkdir -p "$fo/scripts"
+cp "$SCAN" "$fo/scripts/check-no-client-names.sh"
+printf '%s\n' "$ABSENT" > "$fo/.client-name-watchlist.local"
+printf '%s\n' "plain text" > "$fo/notes.txt"
+out="$(run_expect 0 bash "$fo/scripts/check-no-client-names.sh" "$fo/notes.txt")"
+assert_has "$out" "OK - no watchlist terms" "the repo-local file still loads outside file only mode"
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_FILE_ONLY=1 bash "$fo/scripts/check-no-client-names.sh" "$fo/notes.txt")"
+assert_has "$out" "needs CLIENT_NAME_WATCHLIST_FILE" "file only mode ignores the repo-local file"
+: > "$TMP/fo-empty"
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_FILE_ONLY=1 CLIENT_NAME_WATCHLIST_FILE="$TMP/fo-empty" bash "$fo/scripts/check-no-client-names.sh" "$fo/notes.txt")"
+assert_has "$out" "has no terms" "file only mode with an empty file fails closed"
+
+# The pre-push content gate (scripts/ci/green-checks.sh) accepts only the
+# private file $HOME/.config/revealfleet/client-name-watchlist: regular, not a
+# symlink, owned by the user, mode 600, not empty. Decoy lists fail.
 gc="$TMP/gc"
-mkdir -p "$gc/scripts/ci"
+gchome="$TMP/gc-home"
+gclist="$gchome/.config/revealfleet/client-name-watchlist"
+mkdir -p "$gc/scripts/ci" "$gchome/.config/revealfleet"
 cp "$ROOT/scripts/ci/green-checks.sh" "$gc/scripts/ci/green-checks.sh"
 cp "$SCAN" "$gc/scripts/check-no-client-names.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-client-leaks.sh"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-no-private-leaks.sh"
-out="$(run_expect 1 "${CI_OPTOUT[@]}" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
-assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "green-checks runs the watchlist gate in required mode"
-printf '%s\n' "$ABSENT" > "$TMP/gc-watchlist"
-out="$(run_expect 0 env CLIENT_NAME_WATCHLIST_FILE="$TMP/gc-watchlist" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
-assert_has "$out" "OK - no watchlist terms" "green-checks passes with a watchlist and no hits"
+GC=(env HOME="$gchome" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)
+
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "client-name watchlist must be a regular file" "green-checks fails without the private list"
+out="$(run_expect 1 "${OLD_OPTOUT[@]}" "${GC[@]}")"
+assert_has "$out" "must be a regular file" "green-checks ignores the removed opt-out"
+
+out="$(run_expect 1 env CLIENT_NAME_PATTERNS="$ABSENT" "${GC[@]}")"
+assert_has "$out" "must be a regular file" "a CLIENT_NAME_PATTERNS decoy does not pass green-checks"
+
+(umask 077 && printf '%s\n' "$ABSENT" > "$TMP/decoy-list")
+out="$(run_expect 1 env CLIENT_NAME_WATCHLIST_FILE="$TMP/decoy-list" "${GC[@]}")"
+assert_has "$out" "must be a regular file" "a CLIENT_NAME_WATCHLIST_FILE decoy does not pass green-checks"
+
+printf '%s\n' "$ABSENT" > "$gc/.client-name-watchlist.local"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "must be a regular file" "a repo-local decoy does not pass green-checks"
+rm -f "$gc/.client-name-watchlist.local"
+
+ln -s "$TMP/decoy-list" "$gclist"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "not a symlink" "green-checks refuses a symlinked list"
+rm -f "$gclist"
+
+printf '%s\n' "$ABSENT" > "$gclist"
+chmod 644 "$gclist"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "must be mode 600 (is 644)" "green-checks refuses a readable list"
+
+: > "$gclist"
+chmod 600 "$gclist"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "is empty" "green-checks refuses an empty list"
+
+printf '%s\n' "# comment only" > "$gclist"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "has no terms" "green-checks fails when the list holds no terms"
+
+printf '%s\n' "$ABSENT" > "$gclist"
+out="$(run_expect 0 "${GC[@]}")"
+assert_has "$out" "OK - no watchlist terms" "green-checks passes with the private list and no hits"
+
+printf '%s\n' "$ABSENT" > "$TMP/other-list"
+out="$(run_expect 0 env CLIENT_NAME_WATCHLIST_FILE="$TMP/other-list" CLIENT_NAME_PATTERNS="$TERM" "${GC[@]}")"
+assert_has "$out" "OK - no watchlist terms" "green-checks pins the private list over caller variables"
+
+printf 'seed %s\n' "$TERM" > "$gc/seeded.txt"
+printf '%s\n' "$TERM" > "$gclist"
+out="$(run_expect 1 "${GC[@]}")"
+assert_has "$out" "[LEAK:client-name]" "green-checks reports a hit from the private list"
+rm -f "$gc/seeded.txt"
+
+# The watchlist CI job writes field 2 of CLIENT_LEAK_PATTERNS to a 0600 file
+# and both scan steps read only that file in required mode.
+WF="$ROOT/.github/workflows/check-no-client-names.yml"
+wf_text="$(cat "$WF")"
+assert_lacks "$wf_text" "CLIENT_NAME_WATCHLIST_OPTIONAL" "the workflow has no opt-out"
+assert_lacks "$wf_text" "set -x" "the workflow never traces its steps"
+for key in "CLIENT_NAME_WATCHLIST_FILE: \${{ runner.temp }}/client-name-watchlist" 'CLIENT_NAME_WATCHLIST_FILE_ONLY: "1"' 'CLIENT_NAME_WATCHLIST_REQUIRED: "1"'; do
+  n="$(grep -cF -- "$key" "$WF" || true)"
+  if [[ "$n" != "2" ]]; then
+    echo "FAIL: both scan steps must set $key (found $n)" >&2
+    exit 1
+  fi
+done
+n="$(grep -cF -- 'secrets.CLIENT_LEAK_PATTERNS' "$WF" || true)"
+if [[ "$n" != "1" ]]; then
+  echo "FAIL: only the setup step may read secrets.CLIENT_LEAK_PATTERNS (found $n)" >&2
+  exit 1
+fi
+setup="$TMP/wf-setup.sh"
+awk '
+  /- name: Write the watchlist file from the org secret/ { inside = 1; next }
+  inside && /^      - name:/ { exit }
+  inside && /^        run: \|/ { body = 1; next }
+  inside && body { sub(/^          /, ""); print }
+' "$WF" > "$setup"
+if [[ ! -s "$setup" ]]; then
+  echo "FAIL: the workflow setup step was not found" >&2
+  exit 1
+fi
+rt="$TMP/runner-temp"
+mkdir -p "$rt"
+secret="$(printf '%s\n' "client|${TERM}|placeholder reason" "# note|${OTHER}|ignored comment" "bad line" "" "agency | ${LITERAL_DOT} | spaced")"
+out="$(run_expect 0 env -i PATH="$PATH" RUNNER_TEMP="$rt" CLIENT_LEAK_PATTERNS="$secret" bash "$setup")"
+if [[ -n "$out" ]]; then
+  echo "FAIL: the setup step must print nothing" >&2
+  exit 1
+fi
+if [[ "$(stat -c '%a' "$rt/client-name-watchlist")" != "600" ]]; then
+  echo "FAIL: the CI watchlist file must be mode 600" >&2
+  exit 1
+fi
+printf 'seed %s and %s\n' "$TERM" "$LITERAL_DOT" > "$TMP/ci-seeded.txt"
+out="$(run_expect 1 env CLIENT_NAME_WATCHLIST_FILE="$rt/client-name-watchlist" CLIENT_NAME_WATCHLIST_FILE_ONLY=1 CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN" "$TMP/ci-seeded.txt")"
+assert_has "$out" "[LEAK:client-name]" "the CI file carries field 2 of each secret line"
+printf 'seed %s\n' "$OTHER" > "$TMP/ci-comment.txt"
+out="$(run_expect 0 env CLIENT_NAME_WATCHLIST_FILE="$rt/client-name-watchlist" CLIENT_NAME_WATCHLIST_FILE_ONLY=1 bash "$SCAN" "$TMP/ci-comment.txt")"
+assert_has "$out" "OK - no watchlist terms" "comment lines in the secret are skipped"
+rm -f "$rt/client-name-watchlist"
+out="$(run_expect 0 env -i PATH="$PATH" RUNNER_TEMP="$rt" bash "$setup")"
+out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_FILE="$rt/client-name-watchlist" CLIENT_NAME_WATCHLIST_FILE_ONLY=1 CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN" "$TMP/ci-comment.txt")"
+assert_has "$out" "has no terms" "a missing secret fails the CI scan closed"
 
 out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN" --commits 'origin/test..HEAD')"
-assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "required watchlist exits 2 before a commit scan"
+assert_has "$out" "fails closed" "required watchlist exits 2 before a commit scan"
 
 out="$(run_expect 2 bash "$SCAN" --no-such-flag)"
 assert_has "$out" "unknown option" "unknown flag is a setup error"
@@ -335,8 +452,8 @@ out="$(run_expect 2 bash "$HOOK" "$msg")"
 assert_has "$out" "fails closed" "hook without a watchlist fails closed"
 assert_lacks "$out" "[LEAK:client-name]" "failed closed hook does not report the placeholder"
 
-out="$(run_expect 0 "${CI_OPTOUT[@]}" bash "$HOOK" "$msg")"
-assert_has "$out" "gate inactive" "hook under the CI opt-out is inactive"
+out="$(run_expect 2 "${OLD_OPTOUT[@]}" bash "$HOOK" "$msg")"
+assert_has "$out" "fails closed" "hook under the removed CI opt-out still fails closed"
 
 out="$(run_expect 2 bash "$HOOK")"
 assert_has "$out" "requires the message file path" "hook without an argument is exit 2"
@@ -345,6 +462,6 @@ out="$(run_expect 2 bash "$HOOK" "$TMP/missing-message")"
 assert_has "$out" "commit message file not found" "hook with a missing file is exit 2"
 
 out="$(run_expect 2 env CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$HOOK" "$msg")"
-assert_has "$out" "CLIENT_NAME_WATCHLIST_REQUIRED=1" "hook honors required mode"
+assert_has "$out" "fails closed" "hook honors required mode"
 
 echo "check-no-client-names commit and file cases passed"

@@ -2,11 +2,15 @@ name: Client-name watchlist gate
 
 # Layer B companion to check-client-leaks.yml. Does not replace it.
 #
-# This job runs with no watchlist mounted. scripts/check-no-client-names.sh
-# fails closed (exit 2) without one, so both steps set the public CI opt-out
-# CLIENT_NAME_WATCHLIST_OPTIONAL=1 (honored only with GITHUB_ACTIONS=true):
-# the gate warns and exits 0 here. Public CI must not embed real terms.
-# Do not set CLIENT_NAME_WATCHLIST_REQUIRED=1 here until a secret is mounted.
+# The watchlist comes from the org Actions secret CLIENT_LEAK_PATTERNS (one
+# tag|literal|reason line per line, the same list check-client-leaks.yml
+# uses). A setup step writes field 2 of each line to a mode 0600 file under
+# $RUNNER_TEMP, outside the checkout. Both scan steps point
+# CLIENT_NAME_WATCHLIST_FILE at it with CLIENT_NAME_WATCHLIST_FILE_ONLY=1 and
+# CLIENT_NAME_WATCHLIST_REQUIRED=1. A missing or empty secret (for example on a
+# fork pull request) leaves the file empty, so the scan fails closed (exit 2).
+# There is no opt-out. Only the setup step sees the secret. Never echo it, and
+# never turn on shell tracing in that step.
 #
 # pull_request also runs the commit-message scan (subjects, bodies, and the
 # pull request title). The range is base_sha..HEAD. Checkout leaves HEAD on
@@ -14,14 +18,6 @@ name: Client-name watchlist gate
 # merge commit. Accepted history that exists only on the base is outside
 # that range. Fetch the full history during checkout because
 # persist-credentials is false and a later git fetch cannot authenticate.
-#
-# To activate later, without committing terms:
-#   1. Store the watchlist in a GitHub Actions secret. Do not invent a value here.
-#   2. Write that secret to a file outside the checkout (for example
-#      $RUNNER_TEMP/client-name-watchlist) with mode 0600.
-#   3. Export CLIENT_NAME_WATCHLIST_FILE to that path on both scan steps.
-#   4. Drop CLIENT_NAME_WATCHLIST_OPTIONAL and export
-#      CLIENT_NAME_WATCHLIST_REQUIRED=1 so a missing file fails the job.
 
 on:
   push:
@@ -34,7 +30,7 @@ permissions:
 
 jobs:
   scan:
-    name: Watchlist gate (inactive without a secret)
+    name: Watchlist gate
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -43,18 +39,32 @@ jobs:
           persist-credentials: false
           # Full history so a pull_request commit scan can resolve base..HEAD.
           # Checkout's pull_request HEAD is the merge commit, so that range
-          # is the pull request commits plus the merge commit. Push events
+          # is the pull request commits plus that merge commit. Push events
           # still only file-scan. This repo's pack is small.
           fetch-depth: 0
-      - name: Run watchlist file scan with no watchlist
+      - name: Write the watchlist file from the org secret
         env:
-          CLIENT_NAME_WATCHLIST_OPTIONAL: "1"
+          CLIENT_LEAK_PATTERNS: ${{ secrets.CLIENT_LEAK_PATTERNS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          f="$RUNNER_TEMP/client-name-watchlist"
+          printf '%s\n' "${CLIENT_LEAK_PATTERNS:-}" \
+            | awk -F'|' '$0 !~ /^[[:space:]]*#/ && NF >= 3 && $2 != "" { print $2 }' > "$f"
+          chmod 600 "$f"
+      - name: Run watchlist file scan
+        env:
+          CLIENT_NAME_WATCHLIST_FILE: ${{ runner.temp }}/client-name-watchlist
+          CLIENT_NAME_WATCHLIST_FILE_ONLY: "1"
+          CLIENT_NAME_WATCHLIST_REQUIRED: "1"
         run: bash scripts/check-no-client-names.sh
-      - name: Scan pull request commit messages with no watchlist
+      - name: Scan pull request commit messages
         if: github.event_name == 'pull_request'
         env:
           CLIENT_NAME_PR_TITLE: ${{ github.event.pull_request.title }}
-          CLIENT_NAME_WATCHLIST_OPTIONAL: "1"
+          CLIENT_NAME_WATCHLIST_FILE: ${{ runner.temp }}/client-name-watchlist
+          CLIENT_NAME_WATCHLIST_FILE_ONLY: "1"
+          CLIENT_NAME_WATCHLIST_REQUIRED: "1"
         run: |
           set -euo pipefail
           base_sha="${{ github.event.pull_request.base.sha }}"

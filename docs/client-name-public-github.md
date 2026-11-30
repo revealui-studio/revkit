@@ -31,7 +31,7 @@ Layer B is two gates that stay side by side. Neither replaces the other.
 
 `scripts/check-no-private-leaks.sh` is a different companion. It catches paths, hostnames, license-shaped strings, and machine homes. It does not catch people or business identifiers.
 
-`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. Add new lines to the org secret, never to a committed file. The watchlist gate is a separate list and stays inactive in public CI until its own secret is mounted. Do not delete either scanner.
+`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. Add new lines to the org secret, never to a committed file. The watchlist gate reads field 2 of the same secret in public CI (see Layer B) and has no inactive mode. Do not delete either scanner.
 
 Public repos must never contain the real watchlist. The watchlist gate loads patterns from the first found of:
 
@@ -39,9 +39,11 @@ Public repos must never contain the real watchlist. The watchlist gate loads pat
 2. `.client-name-watchlist.local` under the repo root
 3. `$CLIENT_NAME_PATTERNS` (newline or `|` separated)
 
-If no watchlist is present, the script fails closed: exit 2, a setup error, never a silent pass. The only opt-out is for public CI with no secret: `CLIENT_NAME_WATCHLIST_OPTIONAL=1` together with `GITHUB_ACTIONS=true` prints a WARN and exits 0 (gate inactive). The opt-out is refused (exit 2) anywhere else, and `CLIENT_NAME_WATCHLIST_REQUIRED=1` always wins over it. `scripts/ci/green-checks.sh` (the pre-push content gate) runs the scan with `CLIENT_NAME_WATCHLIST_REQUIRED=1` and drops the opt-out, so a push never passes on a missing list. Layer A still runs daily. The missing-list check happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
+`CLIENT_NAME_WATCHLIST_FILE_ONLY=1` keeps only source 1: the repo-local file and `CLIENT_NAME_PATTERNS` are ignored, and an unset `CLIENT_NAME_WATCHLIST_FILE` is exit 2.
 
-Exit codes: 0 clean or inactive, 1 violation, 2 setup error. `LEAK_JSON=1` prints a one-line JSON object.
+If no watchlist is present, the script fails closed: exit 2, a setup error, never a silent pass. There is no opt-out, in CI or anywhere else. `CLIENT_NAME_WATCHLIST_REQUIRED=1` is still accepted and matches the default. `scripts/ci/green-checks.sh` (the pre-push content gate) accepts only the private file `$HOME/.config/revealfleet/client-name-watchlist`: a regular file, not a symlink, owned by the user, mode 600, not empty. It runs the scan with `CLIENT_NAME_WATCHLIST_FILE_ONLY=1`, so a placeholder in `CLIENT_NAME_PATTERNS` or `.client-name-watchlist.local` cannot make a push pass. Layer A still runs daily. The missing-list check happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
+
+Exit codes: 0 clean, 1 violation, 2 setup error. `LEAK_JSON=1` prints a one-line JSON object.
 
 File scan is the default (`bash scripts/check-no-client-names.sh` or explicit paths). Commit messages are a separate mode. Scrubbing a pull request title does not change a commit message already written, and it does not stop the next commit from copying a buyer or company slug into the subject or body.
 
@@ -62,7 +64,7 @@ CLIENT_NAME_PATTERNS='buyer_example|agency_client_example' \
   bash scripts/check-no-client-names.sh --commits 'origin/test..HEAD'
 ```
 
-`scripts/hooks/commit-msg-client-names.sh` reads the proposed message file and uses the same matcher. Inactive without a local watchlist. Bootstrap and `git-hooks/` do not install it.
+`scripts/hooks/commit-msg-client-names.sh` reads the proposed message file and uses the same matcher. Fails closed (exit 2) without a watchlist. Bootstrap and `git-hooks/` do not install it.
 
 ```bash
 ln -sfn ../../scripts/hooks/commit-msg-client-names.sh .git/hooks/commit-msg
@@ -83,12 +85,11 @@ A proposed-message hit looks like `commit:proposed:subject` or `commit:proposed:
 
 Example template (placeholders only, such as `buyer_example` and `agency_client_example`): `templates/client-name-watchlist.example`. The `templates/` directory here is that sample. It is not the old config-render templates tree.
 
-`.github/workflows/check-no-client-names.yml` runs the file scan with no secret mounted, and on `pull_request` it also runs `--commits` for `base..HEAD` plus the pull request title. Both steps set the CI opt-out `CLIENT_NAME_WATCHLIST_OPTIONAL=1`, so they stay inactive and exit 0 until a watchlist is injected. `CLIENT_NAME_WATCHLIST_REQUIRED` stays unset. To require a watchlist later, without committing terms:
+`.github/workflows/check-no-client-names.yml` runs the file scan, and on `pull_request` it also runs `--commits` for `base..HEAD` plus the pull request title. The watchlist comes from the org Actions secret `CLIENT_LEAK_PATTERNS`, the same `tag|literal|reason` list the client-leak scanner uses:
 
-1. Store the watchlist text in a GitHub Actions secret. This repo does not name or create that secret.
-2. In the job, write the secret to a file outside the checkout (for example under `$RUNNER_TEMP`) with mode `0600`.
-3. Export `CLIENT_NAME_WATCHLIST_FILE` to that path on the file-scan step and the pull-request commit-scan step.
-4. Drop `CLIENT_NAME_WATCHLIST_OPTIONAL` and export `CLIENT_NAME_WATCHLIST_REQUIRED=1` so a missing file fails the job (exit 2).
+1. A setup step, the only step that sees the secret, writes field 2 of each line to `$RUNNER_TEMP/client-name-watchlist`, mode `0600`, outside the checkout. It never echoes the secret.
+2. Both scan steps export `CLIENT_NAME_WATCHLIST_FILE` to that path with `CLIENT_NAME_WATCHLIST_FILE_ONLY=1` and `CLIENT_NAME_WATCHLIST_REQUIRED=1`.
+3. A missing or empty secret, as on a fork pull request, leaves the file empty, so the job fails closed (exit 2).
 
 Do not put term text in the workflow YAML.
 
@@ -132,9 +133,9 @@ Safe to commit: this design doc, the gate script (no embedded terms), the client
 | Actor | Role |
 |-------|------|
 | Grok Bot (Layer A) | Daily org scan; scrub editable; write private inventory and report on the box |
-| Laptop checkout | Local run can load `.client-name-watchlist.local` (gitignored). Optional commit-msg hook scans the proposed message |
+| Laptop checkout | Manual runs can load `.client-name-watchlist.local` (gitignored). The pre-push gate accepts only `~/.config/revealfleet/client-name-watchlist` (mode 600). Optional commit-msg hook scans the proposed message |
 | Public CI, client-leak scanner | `check-client-leaks.sh` runs with the org secret `CLIENT_LEAK_PATTERNS`. A missing secret fails closed |
-| Public CI, watchlist gate | File scan, and on pull request the commit-message scan, stay inactive (warn, exit 0) under the CI opt-out `CLIENT_NAME_WATCHLIST_OPTIONAL=1` unless `CLIENT_NAME_WATCHLIST_FILE` or `CLIENT_NAME_PATTERNS` is injected. Everywhere else a missing watchlist is exit 2 |
+| Public CI, watchlist gate | File scan, and on pull request the commit-message scan, read field 2 of `CLIENT_LEAK_PATTERNS` from a 0600 file under `$RUNNER_TEMP`. A missing secret fails closed (exit 2) |
 | Soft locks (Layer C) | Templates and prompts stay generic so Layer A and Layer B see fewer new hits |
 
 ## Skill home
@@ -150,7 +151,7 @@ The repo-owned skill is `skills/client-name-public-github-audit/SKILL.md`.
 | Design (this file) | `docs/client-name-public-github.md` |
 | Watchlist gate | `scripts/check-no-client-names.sh` |
 | Commit-msg hook helper (opt-in) | `scripts/hooks/commit-msg-client-names.sh` |
-| Watchlist gate CI (inactive without a secret; pull request also scans commits) | `.github/workflows/check-no-client-names.yml` |
+| Watchlist gate CI (org secret file; pull request also scans commits) | `.github/workflows/check-no-client-names.yml` |
 | Gate tests (placeholder patterns only) | `tests/test-check-no-client-names.sh` |
 | Client-leak scanner | `scripts/check-client-leaks.sh` |
 | Client-leak scanner CI | `.github/workflows/check-client-leaks.yml` |
