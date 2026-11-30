@@ -40,12 +40,14 @@ bash bootstrap.sh --config <abs-config>             # install (does not write ~/
 
 # Native home: plan writes nothing; apply writes only the reviewed plan.
 bash bootstrap.sh --control-layer plan --config <abs-config> > <abs-plan>
-sha256sum <abs-plan>   # review the plan and record this digest
+sha256sum -- <abs-plan>   # read the plan, then hash it yourself
 bash bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256>
 ```
 
 `<abs-config>` is the absolute path of the native manager config JSON (CI
 uses `{}`).
+
+Apply refuses a plan whose digest differs from `--reviewed-sha`, one made for another source, config, destination (native home, `GROK_HOME`, `REVKIT_CLAUDE_HOME`) or adapter choice, and any published file (templates, hooks such as `session-start.js`, the M-4 scanner, the Grok config seed, the fleet linker) whose bytes differ from the sha256 the plan lists for it. Each file is written from a private copy hashed immediately before the write. The reviewed sha is caller-supplied, not an identity check: hash the plan file yourself with `sha256sum -- <abs-plan>` after reading it (plan prints this exact command on stderr). `--config` is a binding token: its path and sha256 are bound into the plan header; its contents are not read by the control layer.
 
 > `bootstrap-wsl.sh` still works (it is a thin shim that execs `bootstrap.sh`
 > with the same arguments, so pass `--config <abs-config>`). Prefer `bootstrap.sh --config <abs-config>`

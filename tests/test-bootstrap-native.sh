@@ -106,7 +106,8 @@ run_boot() {
     INFER_LOG="$INFER_LOG" \
     LINK_LOG="${LINK_LOG:-}" \
     ${root_env[@]+"${root_env[@]}"} \
-    GROK_HOME="$home/.grok" \
+    GROK_HOME="${LAYER_GROK_HOME:-$home/.grok}" \
+    REVKIT_CLAUDE_HOME="${LAYER_CLAUDE_HOME:-$home/.claude}" \
     REVKIT_CLAUDE_ADAPTER="${REVKIT_CLAUDE_ADAPTER:-0}" \
     REVKIT_BOOTSTRAP_ONLY="${REVKIT_BOOTSTRAP_ONLY:-}" \
     REVKIT_LINK_EDITORS="${REVKIT_LINK_EDITORS:-}" \
@@ -137,7 +138,8 @@ run_lib() {
     INFER_LOG="$INFER_LOG" \
     LINK_LOG="${LINK_LOG:-}" \
     ${root_env[@]+"${root_env[@]}"} \
-    GROK_HOME="$home/.grok" \
+    GROK_HOME="${LAYER_GROK_HOME:-$home/.grok}" \
+    REVKIT_CLAUDE_HOME="${LAYER_CLAUDE_HOME:-$home/.claude}" \
     REVKIT_CLAUDE_ADAPTER="${REVKIT_CLAUDE_ADAPTER:-0}" \
     REVKIT_LINK_EDITORS="${REVKIT_LINK_EDITORS:-}" \
     LAYER_DRY_RUN="${LAYER_DRY_RUN:-0}" \
@@ -150,11 +152,22 @@ run_lib() {
       . "$SCRIPT_DIR/shell/lib/fleet-root.sh"
       . "$SCRIPT_DIR/shell/lib/native-home.sh"
       revkit_bootstrap_control_layer "$@"
-    ' bash "$FIXTURE_SOURCE" "$@") >"$log" 2>&1
+    ' bash "$FIXTURE_SOURCE" "$@") >"${LAYER_STDOUT:-$log}" 2>"$log.err"
   rc=$?
   set -e
   printf '%s\n' "$rc"
-  cat "$log"
+  if [ -n "${LAYER_STDOUT:-}" ]; then
+    cat "$log.err"
+  else
+    cat "$log" "$log.err"
+  fi
+}
+
+# A saved plan, as the owner would make it: stdout to a file, stderr apart.
+save_plan() {
+  local home="$1" dest="$2" out
+  out="$(LAYER_STDOUT="$dest" run_lib "$home" plan "${CFG:?}")"
+  printf '%s\n' "${out%%$'\n'*}"
 }
 
 # The reviewed apply path: save a plan, take its sha256, apply that plan.
@@ -163,15 +176,14 @@ run_layer() {
   local home="$1" adapter="${REVKIT_CLAUDE_ADAPTER:-0}"
   shift
   [ "${1:-}" != "--claude-adapter" ] || adapter=1
-  local plan out rc sha
+  local plan rc sha
   plan="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
-  out="$(REVKIT_CLAUDE_ADAPTER="$adapter" run_lib "$home" plan "${CFG:?}")"
-  rc="${out%%$'\n'*}"
+  rc="$(REVKIT_CLAUDE_ADAPTER="$adapter" save_plan "$home" "$plan")"
   if [ "$rc" != 0 ]; then
-    printf '%s\n' "$out"
+    printf '%s\n' "$rc"
+    cat "$plan"
     return 0
   fi
-  printf '%s\n' "${out#*$'\n'}" > "$plan"
   sha="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
   REVKIT_CLAUDE_ADAPTER="$adapter" run_lib "$home" apply "$CFG" "$plan" "$sha"
 }
@@ -223,10 +235,16 @@ cli_case "bare bootstrap requires explicit --config" 1 "Bootstrap requires expli
 cli_case "old --claude-adapter flag is refused" 1 "Unsupported bootstrap argument" --claude-adapter
 cli_case "old --dry-run without --config is refused" 1 "Bootstrap requires explicit --config" --dry-run
 REVKIT_BOOTSTRAP_ONLY=control cli_case "old REVKIT_BOOTSTRAP_ONLY=control harness is gone" 1 "Bootstrap requires explicit --config"
-cli_case "home apply without a reviewed plan is refused" 1 "Home apply requires --plan and --reviewed-sha" \
+cli_case "home apply without a reviewed plan is refused" 2 "Home apply requires --plan and --reviewed-sha" \
   --control-layer apply --config "$CFG"
-cli_case "home apply requires the explicit control-layer operation" 1 "Home apply requires explicit --control-layer apply" \
+cli_case "home apply requires the explicit control-layer operation" 2 "Home apply requires explicit --control-layer apply" \
   --config "$CFG" --plan "$CFG" --reviewed-sha 0000
+cli_case "unknown CLI home operation exits 2" 2 "Home operation must be plan or apply" \
+  --control-layer bogus --config "$CFG"
+cli_case "CLI home operation without a value exits 2" 2 "Explicit home operation required" \
+  --control-layer
+cli_case "CLI plan with a plan argument exits 2" 2 "Home plan takes no --plan or --reviewed-sha" \
+  --control-layer plan --config "$CFG" --plan "$CFG"
 REVEALFLEET_ROOT="" cli_case "empty REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
   --dry-run --config "$CFG"
 REVEALFLEET_ROOT="relative/fleet" cli_case "relative REVEALFLEET_ROOT is invalid configuration (78)" 78 "invalid root configuration" \
@@ -255,6 +273,7 @@ quiet_case() {
   case "$want" in
     zero) [ "$rc" = 0 ] || { fail "$label on $state home (rc=$rc ${out#*$'\n'})"; return 0; } ;;
     nonzero) [ "$rc" != 0 ] || { fail "$label on $state home exited 0"; return 0; } ;;
+    two) [ "$rc" = 2 ] || { fail "$label on $state home (want rc 2, rc=$rc ${out#*$'\n'})"; return 0; } ;;
   esac
   if [ "$before" = "$after" ] && [ "$infer_before" = "$infer_after" ] \
     && [ ! -s "$CLAUDE_LOG" ] && [ ! -s "$SUDO_LOG" ]; then
@@ -272,56 +291,119 @@ mode_suite() {
     run_lib "$MODE/home" plan "$CFG"
   quiet_case "normal bootstrap --dry-run writes nothing" zero "$state" \
     run_boot "$MODE/home" --dry-run --config "$CFG"
-  quiet_case "unknown CLI home operation fails closed" nonzero "$state" \
+  quiet_case "unknown CLI home operation fails closed" two "$state" \
     run_boot "$MODE/home" --control-layer bogus --config "$CFG"
-  quiet_case "CLI plan with a relative config fails closed" nonzero "$state" \
+  quiet_case "CLI plan with a relative config fails closed" two "$state" \
     run_boot "$MODE/home" --control-layer plan --config relative/native-config.json
-  quiet_case "CLI apply with a wrong reviewed sha fails closed" nonzero "$state" \
+  quiet_case "CLI apply with a wrong reviewed sha fails closed" two "$state" \
     run_boot "$MODE/home" --control-layer apply --config "$CFG" --plan "$CFG" \
     --reviewed-sha 0000000000000000000000000000000000000000000000000000000000000000
-  quiet_case "library with no mode fails closed" nonzero "$state" run_lib "$MODE/home"
-  quiet_case "library unknown mode fails closed" nonzero "$state" run_lib "$MODE/home" bogus "$CFG"
-  quiet_case "library empty mode fails closed" nonzero "$state" run_lib "$MODE/home" "" "$CFG"
-  quiet_case "library plan without config fails closed" nonzero "$state" run_lib "$MODE/home" plan
-  quiet_case "library plan with a relative config fails closed" nonzero "$state" \
+  quiet_case "library with no mode fails closed" two "$state" run_lib "$MODE/home"
+  quiet_case "library unknown mode fails closed" two "$state" run_lib "$MODE/home" bogus "$CFG"
+  quiet_case "library empty mode fails closed" two "$state" run_lib "$MODE/home" "" "$CFG"
+  quiet_case "library plan without config fails closed" two "$state" run_lib "$MODE/home" plan
+  quiet_case "library plan with a relative config fails closed" two "$state" \
     run_lib "$MODE/home" plan native-config.json
-  quiet_case "library plan with a missing config fails closed" nonzero "$state" \
+  quiet_case "library plan with a missing config fails closed" two "$state" \
     run_lib "$MODE/home" plan "$TEST_ROOT/absent.json"
-  quiet_case "library plan with a directory config fails closed" nonzero "$state" \
+  quiet_case "library plan with a directory config fails closed" two "$state" \
     run_lib "$MODE/home" plan "$TEST_ROOT"
-  quiet_case "library plan with an extra argument fails closed" nonzero "$state" \
+  quiet_case "library plan with an extra argument fails closed" two "$state" \
     run_lib "$MODE/home" plan "$CFG" extra
-  quiet_case "library apply without plan and sha fails closed" nonzero "$state" \
+  quiet_case "library apply without plan and sha fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG"
-  plan_out="$(run_lib "$MODE/home" plan "$CFG")"
   good="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
-  printf '%s\n' "${plan_out#*$'\n'}" > "$good"
-  quiet_case "library apply with a malformed sha fails closed" nonzero "$state" \
+  [ "$(save_plan "$MODE/home" "$good")" = 0 ] || fail "saved plan on $state home did not exit 0"
+  quiet_case "library apply with a malformed sha fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$good" not-a-sha
-  quiet_case "library apply with an uppercase sha fails closed" nonzero "$state" \
+  quiet_case "library apply with an uppercase sha fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1 | tr a-f A-F)"
-  quiet_case "library apply with a sha of other bytes fails closed" nonzero "$state" \
+  quiet_case "library apply with a sha of other bytes fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$CFG" | cut -d ' ' -f 1)"
   bad="$(mktemp "$TEST_ROOT/plan.XXXXXX")"
   sed 's/^config-sha256 .*/config-sha256 0000/' "$good" > "$bad"
-  quiet_case "library apply of a plan for another config fails closed" nonzero "$state" \
+  quiet_case "library apply of a plan for another config fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$bad" "$(sha256sum < "$bad" | cut -d ' ' -f 1)"
-  REVKIT_CLAUDE_ADAPTER=1 quiet_case "library apply of a plan made without the adapter fails closed" nonzero "$state" \
+  REVKIT_CLAUDE_ADAPTER=1 quiet_case "library apply of a plan made without the adapter fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
-  LAYER_DRY_RUN=1 quiet_case "library apply in dry-run fails closed" nonzero "$state" \
+  LAYER_DRY_RUN=1 quiet_case "library apply in dry-run fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
   ln -sf "$good" "$TEST_ROOT/plan-link"
-  quiet_case "library apply of a symlinked plan fails closed" nonzero "$state" \
+  quiet_case "library apply of a symlinked plan fails closed" two "$state" \
     run_lib "$MODE/home" apply "$CFG" "$TEST_ROOT/plan-link" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  # P2-1: source bytes changed after review are refused before any write.
+  cp "$FIXTURE_SOURCE/templates/hooks/session-start.js" "$TEST_ROOT/session-start.keep"
+  printf '// edited after review\n' >> "$FIXTURE_SOURCE/templates/hooks/session-start.js"
+  quiet_case "apply after session-start.js changed since the plan refuses" two "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  cp "$TEST_ROOT/session-start.keep" "$FIXTURE_SOURCE/templates/hooks/session-start.js"
+  printf '\n' >> "$FIXTURE_SOURCE/shell/bin/m4-sudoers-fs-scanner.js"
+  quiet_case "apply after the M-4 scanner changed since the plan refuses" two "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  cp "$ROOT/shell/bin/m4-sudoers-fs-scanner.js" "$FIXTURE_SOURCE/shell/bin/m4-sudoers-fs-scanner.js"
+  printf '# edited after review\n' >> "$FIXTURE_SOURCE/templates/grok/config.toml"
+  quiet_case "apply after the Grok config template changed since the plan refuses" two "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  cp "$ROOT/templates/grok/config.toml" "$FIXTURE_SOURCE/templates/grok/config.toml"
+  # P2-2: the same plan under redirected destination roots is refused.
+  LAYER_GROK_HOME="$MODE/home/.redirected-grok" quiet_case "same plan with a redirected GROK_HOME refuses" two "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
+  LAYER_CLAUDE_HOME="$MODE/home/.redirected-claude" quiet_case "same plan with a redirected REVKIT_CLAUDE_HOME refuses" two "$state" \
+    run_lib "$MODE/home" apply "$CFG" "$good" "$(sha256sum < "$good" | cut -d ' ' -f 1)"
 }
+
 mode_suite empty
 plan_out="$(run_lib "$MODE/home" plan "$CFG")"
-if [ "$(printf '%s\n' "${plan_out#*$'\n'}" | head -n 1)" = "revkit-native-home-plan v1" ] \
+if [ "$(printf '%s\n' "${plan_out#*$'\n'}" | head -n 1)" = "revkit-native-home-plan v2" ] \
   && printf '%s\n' "$plan_out" | grep -q 'plan only, nothing is written' \
   && printf '%s\n' "$plan_out" | grep -q 'would copy'; then
   pass "plan prints a versioned header and the would-copy list"
 else
   fail "plan output lacks its header or listing"
+fi
+PLAN_FILE="$TEST_ROOT/bound-plan.txt"
+owner="$(LAYER_STDOUT="$PLAN_FILE" run_lib "$MODE/home" plan "$CFG")"
+ss_sha="$(sha256sum < "$FIXTURE_SOURCE/templates/hooks/session-start.js" | cut -d ' ' -f 1)"
+m4_sha="$(sha256sum < "$FIXTURE_SOURCE/shell/bin/m4-sudoers-fs-scanner.js" | cut -d ' ' -f 1)"
+cfg_sha="$(sha256sum < "$FIXTURE_SOURCE/templates/grok/config.toml" | cut -d ' ' -f 1)"
+if grep -qxF "grok-home $MODE/home/.grok" "$PLAN_FILE" \
+  && grep -qxF "claude-home $MODE/home/.claude" "$PLAN_FILE" \
+  && grep -qxF "native-home $MODE/home/.revealui" "$PLAN_FILE"; then
+  pass "plan header binds the resolved native, Grok and Claude homes"
+else
+  fail "plan header does not bind every destination root"
+fi
+if grep -qF "$(printf 'publish\t%s\t%s\t%s' "$ss_sha" "$FIXTURE_SOURCE/templates/hooks/session-start.js" "$MODE/home/.revealui/hooks/session-start.js")" "$PLAN_FILE" \
+  && grep -qF "$(printf 'publish\t%s\t%s\t%s' "$m4_sha" "$FIXTURE_SOURCE/shell/bin/m4-sudoers-fs-scanner.js" "$MODE/home/.revealui/hooks/m4-sudoers-fs-scanner.js")" "$PLAN_FILE" \
+  && grep -qF "$(printf 'seed\t%s\t%s\t%s' "$cfg_sha" "$FIXTURE_SOURCE/templates/grok/config.toml" "$MODE/home/.grok/config.toml")" "$PLAN_FILE" \
+  && grep -q "$(printf '^publish\t[0-9a-f]\\{64\\}\t.*\t%s/.grok/hooks/m4-sudoers-fs-scan.json$' "$MODE/home")" "$PLAN_FILE"; then
+  pass "plan lists every published file with the sha256 of its source"
+else
+  fail "plan lacks a content record for a published file"
+fi
+if printf '%s\n' "$owner" | grep -qxF "Owner: read $PLAN_FILE, then hash it yourself: sha256sum -- $PLAN_FILE" \
+  && grep -q '^# sha256sum -- <this-plan-file>' "$PLAN_FILE"; then
+  pass "plan prints the exact sha256sum command and notes the sha is caller-supplied"
+else
+  fail "plan does not print the owner hash command"
+fi
+# Per-write check: a source changed between preflight and write is refused.
+toctou="$(mktemp -d "$TEST_ROOT/toctou.XXXXXX")"
+printf 'reviewed\n' > "$toctou/src.js"
+printf 'publish\t%s\t%s\t%s\n' "$(sha256sum < "$toctou/src.js" | cut -d ' ' -f 1)" "$toctou/src.js" "$toctou/out/src.js" > "$toctou/plan"
+printf 'swapped\n' > "$toctou/src.js"
+mkdir -p "$toctou/tmp"
+set +e
+REVKIT_APPLY_PLAN="$toctou/plan" REVKIT_APPLY_TMP="$toctou/tmp" bash --noprofile --norc -c '
+  . "$1/shell/lib/native-home.sh"
+  revkit_copy_file "$2/src.js" "$2/out/src.js"
+' bash "$FIXTURE_SOURCE" "$toctou" > "$toctou/log" 2>&1
+rc=$?
+set -e
+if [ "$rc" = 2 ] && [ ! -e "$toctou/out" ] && grep -q 'differs from the reviewed plan' "$toctou/log"; then
+  pass "a source swapped after preflight is refused at write time and nothing is written"
+else
+  fail "write-time content check did not refuse a swapped source (rc=$rc)"
 fi
 out="$(run_layer "$MODE/home")"
 if [ "${out%%$'\n'*}" = 0 ] && [ -f "$MODE/home/.revealui/hooks/m4-sudoers-fs-scanner.js" ] \

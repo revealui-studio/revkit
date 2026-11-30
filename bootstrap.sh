@@ -1582,8 +1582,8 @@ while [ "$#" -gt 0 ]; do
       [ "$DRY_RUN" -eq 0 ] || { echo "Duplicate --dry-run" >&2; exit 1; }
       DRY_RUN=1; shift ;;
     --control-layer)
-      [ -z "$CONTROL_ACTION" ] && [ "$#" -ge 2 ] || { echo "Explicit home operation required" >&2; exit 1; }
-      case "$2" in plan|apply) CONTROL_ACTION="$2" ;; *) echo "Home operation must be plan or apply" >&2; exit 1 ;; esac
+      [ -z "$CONTROL_ACTION" ] && [ "$#" -ge 2 ] || { echo "Explicit home operation required" >&2; exit 2; }
+      case "$2" in plan|apply) CONTROL_ACTION="$2" ;; *) echo "Home operation must be plan or apply" >&2; exit 2 ;; esac
       shift 2 ;;
     --config|--plan|--reviewed-sha)
       [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "Missing native home argument" >&2; exit 1; }
@@ -1626,21 +1626,24 @@ __rv_planning_root >/dev/null || {
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/shell/lib/native-home.sh"
 
+# --config is a binding token for the native home manager. The control layer
+# records its absolute path and sha256 in every plan header and refuses an
+# apply when either differs; this script does not read its contents.
 [ -n "$NATIVE_CONFIG" ] || { echo "Bootstrap requires explicit --config for the native home manager" >&2; exit 1; }
 if [ -n "$CONTROL_ACTION" ]; then
   if [ "$CONTROL_ACTION" = apply ]; then
     [ "$DRY_RUN" -eq 0 ] && [ -n "$NATIVE_PLAN" ] && [ -n "$NATIVE_REVIEW" ] || {
-      echo "Home apply requires --plan and --reviewed-sha, without --dry-run" >&2; exit 1;
+      echo "Home apply requires --plan and --reviewed-sha, without --dry-run" >&2; exit 2;
     }
     # Direct apply preserves the producer's pending-replay and cleanup paths.
     revkit_bootstrap_control_layer apply "$NATIVE_CONFIG" "$NATIVE_PLAN" "$NATIVE_REVIEW"
   else
-    [ -z "$NATIVE_PLAN" ] && [ -z "$NATIVE_REVIEW" ] || exit 1
+    [ -z "$NATIVE_PLAN" ] && [ -z "$NATIVE_REVIEW" ] || { echo "Home plan takes no --plan or --reviewed-sha" >&2; exit 2; }
     revkit_bootstrap_control_layer plan "$NATIVE_CONFIG"
   fi
   exit $?
 fi
-[ -z "$NATIVE_PLAN" ] && [ -z "$NATIVE_REVIEW" ] || { echo "Home apply requires explicit --control-layer apply" >&2; exit 1; }
+[ -z "$NATIVE_PLAN" ] && [ -z "$NATIVE_REVIEW" ] || { echo "Home apply requires explicit --control-layer apply" >&2; exit 2; }
 # Validate native readiness before helper installation, sudo or global Git writes.
 # Planning never grants approval and the full installer never applies a home plan.
 revkit_bootstrap_control_layer plan "$NATIVE_CONFIG" >/dev/null
@@ -2079,6 +2082,7 @@ fi
 echo "[7-9] Native home NOT written: this install only validated the plan (no ~/.revealui, hooks or adapter config)."
 echo "  To write it, save a plan, review it, then apply that exact plan:"
 echo "    bash bootstrap.sh --control-layer plan --config <abs-config> > <abs-plan>"
+echo "    sha256sum -- <abs-plan>   # read the plan, then hash it yourself"
 echo "    bash bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256-of-plan>"
 echo "  Project policy remains owned by each project's .revealui/manager.json."
 

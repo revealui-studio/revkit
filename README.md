@@ -59,11 +59,11 @@ The install and `--control-layer plan` never write `~/.revealui`. Save a plan, r
 
 ```bash
 bash bootstrap.sh --control-layer plan --config <abs-config> > <abs-plan>
-sha256sum <abs-plan>   # review the plan and record this digest
+sha256sum -- <abs-plan>   # read the plan, then hash it yourself
 bash bootstrap.sh --control-layer apply --config <abs-config> --plan <abs-plan> --reviewed-sha <sha256>
 ```
 
-Apply refuses a plan whose digest differs from `--reviewed-sha`, or one made for another source, config, home or adapter choice.
+Apply refuses a plan whose digest differs from `--reviewed-sha`, one made for another source, config, destination (native home, `GROK_HOME`, `REVKIT_CLAUDE_HOME`) or adapter choice, and any published file (templates, hooks such as `session-start.js`, the M-4 scanner, the Grok config seed, the fleet linker) whose bytes differ from the sha256 the plan lists for it. Each file is written from a private copy hashed immediately before the write. The reviewed sha is caller-supplied, not an identity check: hash the plan file yourself with `sha256sum -- <abs-plan>` after reading it (plan prints this exact command on stderr). `--config` is a binding token: its path and sha256 are bound into the plan header; its contents are not read by the control layer.
 
 In more detail, the bootstrap also adds a `~/.bashrc`/`~/.zshrc` hook that resolves the shell mode (`fleet` / `vibe` / `bare`; `managed` is a silent alias for `fleet`) and sources the matching fragments from `shell/modes/*.list`, links git and SSH configs via `include.path` (per-user identity stays machine-local in `~/.config/revkit/`), applies WSL boot optimization (WSL), initializes Sandbox drive directories (if `/mnt/sandbox` is mounted), and the reviewed home apply deploys the M-4 sudoers/filesystem security scanner to `~/.revealui/hooks/`. Neither run writes `~/.claude` or runs the `claude` CLI unless `REVKIT_CLAUDE_ADAPTER=1` is set at plan and apply time, which projects `~/.claude` from `~/.revealui`.
 

@@ -13,6 +13,13 @@
 #   apply <abs-config> <abs-plan> <reviewed-sha256>
 #                                               writes only a reviewed plan
 # Anything else fails closed with status 2 before any effect.
+#
+# A plan binds the source, the config path and sha256, every destination root
+# (native home, GROK_HOME, REVKIT_CLAUDE_HOME) and one record per published
+# file with the sha256 of its source bytes. Apply re-renders the plan and
+# requires it to equal the reviewed file before any write, then publishes each
+# file from a private copy whose sha256 must match its record. The reviewed
+# sha256 is caller-supplied: the owner hashes the plan file himself.
 
 revkit_repo_root() {
   if [ -n "${REVKIT_ROOT:-}" ]; then
@@ -206,6 +213,48 @@ revkit_stamp_projection() {
   mv "$stamped" "$tmp"
 }
 
+# Content binding. A plan lists one record per published file:
+#   <kind> TAB <sha256 of the source bytes> TAB <source> TAB <destination>
+# kind is publish (projected copy), seed (Grok config seed) or exec (the fleet
+# linker run in place). Apply copies each source into a private temp
+# directory, hashes the copy, requires that exact record in the reviewed plan,
+# and writes from the copy, so bytes changed after review are refused.
+revkit_sha256() {
+  sha256sum < "$1" | cut -d ' ' -f 1
+}
+
+revkit_publish_record() {
+  local kind="$1" src="$2" dest="$3"
+  case "$src$dest" in
+    *[[:cntrl:]]*)
+      printf 'revkit control layer refused: control character in a published path\n' >&2
+      return 2 ;;
+  esac
+  printf '%s\t%s\t%s\t%s\n' "$kind" "$(revkit_sha256 "$src")" "$src" "$dest"
+}
+
+revkit_publish_source() {
+  local kind="$1" src="$2" dest="$3" dir copy record
+  if [ -z "${REVKIT_APPLY_PLAN:-}" ] || [ -z "${REVKIT_APPLY_TMP:-}" ]; then
+    printf 'revkit control layer refused: writes happen only through a reviewed apply\n' >&2
+    return 2
+  fi
+  case "$src$dest" in
+    *[[:cntrl:]]*)
+      printf 'revkit control layer refused: control character in a published path\n' >&2
+      return 2 ;;
+  esac
+  dir="$(mktemp -d "$REVKIT_APPLY_TMP/src.XXXXXX")" || return 2
+  copy="$dir/${src##*/}"
+  cp -- "$src" "$copy" || return 2
+  record="$(printf '%s\t%s\t%s\t%s' "$kind" "$(revkit_sha256 "$copy")" "$src" "$dest")"
+  if ! grep -qxF -- "$record" "$REVKIT_APPLY_PLAN"; then
+    printf 'revkit control layer refused: %s for %s differs from the reviewed plan\n' "$src" "$dest" >&2
+    return 2
+  fi
+  printf '%s\n' "$copy"
+}
+
 # Copy a text file. An existing target with no projection marker is backed
 # up before a different body is written. A marked target may be replaced.
 revkit_copy_file() {
@@ -226,8 +275,11 @@ revkit_copy_file() {
     else
       printf '  [dry-run] would copy %s -> %s\n' "$src" "$dest"
     fi
+    revkit_publish_record publish "$src" "$dest" || exit 2
     return 0
   fi
+  # Apply publishes a private copy whose sha256 the reviewed plan lists.
+  src="$(revkit_publish_source publish "$src" "$dest")" || exit 2
   mkdir -p "$(dirname "$dest")"
   tmp="$(mktemp)"
   revkit_stamp_projection "$src" "$tmp"
@@ -260,7 +312,7 @@ revkit_sync_tree() {
     fi
     rel="${f#"$src"/}"
     revkit_copy_file "$f" "$dest/$rel"
-  done < <(find "$src" -type f ! -name '*.revkit-bak-*' -print0)
+  done < <(find "$src" -type f ! -name '*.revkit-bak-*' -print0 | LC_ALL=C sort -z)
 }
 
 revkit_install_native_templates() {
@@ -312,13 +364,11 @@ revkit_install_m4() {
   echo "  Adapters invoke that path. The script is not copied into a vendor home."
 }
 
+# Vendor adapters project from the shipped templates, the same bytes step 7
+# publishes into the native home. Reading the repo copy keeps the plan record
+# and the apply source identical whether or not the native home exists yet.
 revkit_grok_hook_src() {
-  local installed repo
-  installed="$(revkit_native_home)/adapters/grok/hooks/m4-sudoers-fs-scan.json"
-  if [ -f "$installed" ] && ! revkit_native_home_is_revkit_checkout; then
-    printf '%s\n' "$installed"
-    return 0
-  fi
+  local repo
   repo="$(revkit_repo_root)" || return 1
   if [ -f "$repo/templates/adapters/grok/hooks/m4-sudoers-fs-scan.json" ]; then
     printf '%s\n' "$repo/templates/adapters/grok/hooks/m4-sudoers-fs-scan.json"
@@ -328,12 +378,7 @@ revkit_grok_hook_src() {
 }
 
 revkit_grok_config_src() {
-  local installed repo
-  installed="$(revkit_native_home)/adapters/grok/config.toml"
-  if [ -f "$installed" ] && ! revkit_native_home_is_revkit_checkout; then
-    printf '%s\n' "$installed"
-    return 0
-  fi
+  local repo
   repo="$(revkit_repo_root)" || return 1
   if [ -f "$repo/templates/grok/config.toml" ]; then
     printf '%s\n' "$repo/templates/grok/config.toml"
@@ -343,25 +388,22 @@ revkit_grok_config_src() {
 }
 
 revkit_claude_projection_root() {
-  local installed repo
-  installed="$(revkit_native_home)/adapters/claude"
-  if [ -d "$installed" ] && ! revkit_native_home_is_revkit_checkout; then
-    printf '%s\n' "$installed"
-    return 0
-  fi
+  local repo
   repo="$(revkit_repo_root)" || return 1
   printf '%s\n' "$repo/templates/adapters/claude"
 }
 
+revkit_grok_dest() {
+  printf '%s\n' "${GROK_HOME:-$HOME/.grok}"
+}
+
+revkit_claude_dest() {
+  printf '%s\n' "${REVKIT_CLAUDE_HOME:-$HOME/.claude}"
+}
+
 revkit_project_grok_adapter() {
-  local native dest hook tmpl
-  native="$(revkit_native_home)"
-  dest="${GROK_HOME:-$HOME/.grok}"
-  if [ "${DRY_RUN:-0}" -eq 1 ]; then
-    printf '  [dry-run] would project %s/hooks from %s/adapters/grok\n' "$dest" "$native"
-    printf '  [dry-run] would seed Grok [compat.claude] defaults into %s/config.toml\n' "$dest"
-    return 0
-  fi
+  local dest hook tmpl copy
+  dest="$(revkit_grok_dest)"
   hook="$(revkit_grok_hook_src)" || hook=""
   if [ -n "$hook" ] && [ -f "$hook" ]; then
     revkit_copy_file "$hook" "$dest/hooks/m4-sudoers-fs-scan.json"
@@ -370,24 +412,26 @@ revkit_project_grok_adapter() {
   if [ -z "$tmpl" ] || [ ! -f "$tmpl" ]; then
     return 0
   fi
+  if [ "${DRY_RUN:-0}" -eq 1 ]; then
+    printf '  [dry-run] would seed Grok [compat.claude] defaults into %s/config.toml\n' "$dest"
+    revkit_publish_record seed "$tmpl" "$dest/config.toml" || exit 2
+    return 0
+  fi
+  copy="$(revkit_publish_source seed "$tmpl" "$dest/config.toml")" || exit 2
   # shellcheck disable=SC1091
   . "$(revkit_repo_root)/shell/lib/grok-attach.sh"
-  REVEALUI_NATIVE_HOME="$native" rfg_seed_grok_compat
+  rfg_seed_grok_compat_from "$copy" "$dest/config.toml"
   echo "  Grok config: [compat.claude] hooks, mcps, and sessions stay off unless set"
 }
 
 revkit_project_claude_adapter() {
   local native dest
   if ! revkit_claude_adapter_on; then
-    echo "  Claude adapter: off (pass --claude-adapter or set REVKIT_CLAUDE_ADAPTER=1)"
+    echo "  Claude adapter: off (set REVKIT_CLAUDE_ADAPTER=1)"
     return 0
   fi
   native="$(revkit_claude_projection_root)"
-  dest="${REVKIT_CLAUDE_HOME:-$HOME/.claude}"
-  if [ "${DRY_RUN:-0}" -eq 1 ]; then
-    printf '  [dry-run] would project %s from %s\n' "$dest" "$native"
-    return 0
-  fi
+  dest="$(revkit_claude_dest)"
   echo "  Claude adapter: projecting $dest from $native"
   echo "  Projection only. Not a vendor config repo, and the claude CLI is not run."
   revkit_sync_tree "$native" "$dest"
@@ -466,7 +510,11 @@ revkit_link_fleet() {
       if [ "${DRY_RUN:-0}" -eq 1 ]; then
         printf '  [dry-run] would run revcon/link.sh --editor %s --mode %s for %s\n' \
           "$editor" "$mode" "$repo"
+        revkit_publish_record exec "$link_sh" "$target_dir" || exit 2
       else
+        # The linker runs in place (it reads its own profiles), so its bytes
+        # are checked against the reviewed plan immediately before each run.
+        revkit_publish_source exec "$link_sh" "$target_dir" >/dev/null || exit 2
         bash "$link_sh" --target "$target_dir" --editor "$editor" --mode "$mode" \
           "${profile_args[@]}" 2>&1 | sed 's/^/    /'
       fi
@@ -515,23 +563,38 @@ revkit_control_layer_file() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]
 }
 
-# First lines of every plan. Apply requires the same header, so a plan made
-# for another source, config, native home or adapter choice is refused.
+# First lines of every plan: source, config and its sha256, and every
+# resolved destination root (native home, Grok home, Claude home), plus the
+# adapter choice. The body lists one record per published file.
 revkit_control_layer_header() {
   local repo config_sha
   repo="$(revkit_repo_root)" || return 1
   config_sha="$(sha256sum < "$1" | cut -d ' ' -f 1)" || return 1
-  printf 'revkit-native-home-plan v1\n'
+  printf 'revkit-native-home-plan v2\n'
   printf 'source %s\n' "$repo"
   printf 'config %s\n' "$1"
   printf 'config-sha256 %s\n' "$config_sha"
   printf 'native-home %s\n' "$(revkit_native_home)"
+  printf 'grok-home %s\n' "$(revkit_grok_dest)"
+  printf 'claude-home %s\n' "$(revkit_claude_dest)"
   printf 'claude-adapter %s\n' "${REVKIT_CLAUDE_ADAPTER:-0}"
+  printf '# The reviewed sha256 is supplied by the caller, not checked against any\n'
+  printf '# identity. Read this whole plan, then hash the file yourself with\n'
+  printf '# sha256sum -- <this-plan-file> and pass only that value to apply.\n'
+}
+
+# The complete plan text. Every step runs in dry-run inside a subshell, so
+# rendering writes nothing.
+revkit_control_layer_render() {
+  local header
+  header="$(revkit_control_layer_header "$1")" || return 2
+  printf '%s\n---\n' "$header"
+  ( DRY_RUN=1; unset REVKIT_APPLY_PLAN REVKIT_APPLY_TMP; revkit_control_layer_steps )
 }
 
 revkit_bootstrap_control_layer() {
   local mode="${1:-}" config="${2:-}" plan="${3:-}" reviewed="${4:-}"
-  local header actual digest
+  local digest live reviewed_text out rc
   case "$mode" in
     plan)
       [ "$#" -eq 2 ] || { revkit_control_layer_refuse "plan takes exactly one config path"; return 2; } ;;
@@ -541,16 +604,21 @@ revkit_bootstrap_control_layer() {
       revkit_control_layer_refuse "unknown mode (use plan or apply)"
       return 2 ;;
   esac
+  # The config is bound by path and sha256 only. Its contents belong to the
+  # native manager and do not change what this layer writes.
   revkit_control_layer_file "$config" \
     || { revkit_control_layer_refuse "config must be an absolute regular file"; return 2; }
-  header="$(revkit_control_layer_header "$config")" \
-    || { revkit_control_layer_refuse "cannot describe the native home plan"; return 2; }
 
   if [ "$mode" = plan ]; then
-    # Plan writes nothing: every step runs in dry-run inside a subshell.
-    printf '%s\n---\n' "$header"
-    ( DRY_RUN=1; revkit_control_layer_steps )
-    return $?
+    revkit_control_layer_render "$config" || return $?
+    # Print the exact owner command when stdout is a saved plan file.
+    out="$(readlink -f "/proc/$$/fd/1" 2>/dev/null)" || out=""
+    if [ -n "$out" ] && [ -f "$out" ]; then
+      printf 'Owner: read %s, then hash it yourself: sha256sum -- %q\n' "$out" "$out" >&2
+    elif [ -t 1 ]; then
+      printf 'Owner: save this plan to a file, read it, then hash it yourself: sha256sum -- <abs-plan>\n' >&2
+    fi
+    return 0
   fi
 
   [ "${DRY_RUN:-0}" -eq 0 ] || { revkit_control_layer_refuse "apply cannot run in dry-run"; return 2; }
@@ -564,8 +632,20 @@ revkit_bootstrap_control_layer() {
   digest="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
   [ "$digest" = "$reviewed" ] \
     || { revkit_control_layer_refuse "plan digest differs from the reviewed sha256"; return 2; }
-  actual="$(head -n 6 "$plan")"
-  [ "$actual" = "$header" ] \
-    || { revkit_control_layer_refuse "plan was made for another source, config or home"; return 2; }
-  revkit_control_layer_steps
+  # Preflight before any write: the live plan (header, destinations and the
+  # sha256 of every source) must equal the reviewed plan exactly.
+  live="$(revkit_control_layer_render "$config")" \
+    || { revkit_control_layer_refuse "cannot render the live plan"; return 2; }
+  reviewed_text="$(cat -- "$plan")"
+  [ "$live" = "$reviewed_text" ] \
+    || { revkit_control_layer_refuse "live sources, destinations or environment differ from the reviewed plan"; return 2; }
+  (
+    REVKIT_APPLY_PLAN="$plan"
+    REVKIT_APPLY_TMP="$(mktemp -d)" || exit 2
+    chmod 0700 "$REVKIT_APPLY_TMP" || exit 2
+    trap 'rm -rf -- "$REVKIT_APPLY_TMP"' EXIT
+    revkit_control_layer_steps
+  )
+  rc=$?
+  return "$rc"
 }

@@ -538,10 +538,16 @@ jobs:
           cfg="$RUNNER_TEMP/native-config.json"
           plan="$RUNNER_TEMP/native-home.plan"
           bash bootstrap.sh --control-layer plan --config "$cfg" > "$plan"; assert "plan exits 0" $?
-          test ! -e "$HOME/.revealui" && test ! -e "$HOME/.grok/hooks"; assert "plan wrote nothing" $?
+          wrote=0
+          if test -e "$HOME/.revealui" || test -e "$HOME/.grok/hooks"; then wrote=1; fi
+          assert "plan wrote nothing" "$wrote"
+          grep -q '^grok-home ' "$plan" && grep -q "$(printf '^publish\t')" "$plan"; assert "plan binds destinations and file contents" $?
           bash bootstrap.sh --control-layer apply --config "$cfg" --plan "$plan" \
             --reviewed-sha 0000000000000000000000000000000000000000000000000000000000000000 >/dev/null 2>&1
-          test "$?" -ne 0 && test ! -e "$HOME/.revealui"; assert "apply with a wrong reviewed sha fails closed" $?
+          bad_rc=$?
+          wrong=1
+          if [ "$bad_rc" -eq 2 ] && test ! -e "$HOME/.revealui"; then wrong=0; fi
+          assert "apply with a wrong reviewed sha exits 2 and writes nothing" "$wrong"
           sha="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
           bash bootstrap.sh --control-layer apply --config "$cfg" --plan "$plan" --reviewed-sha "$sha"; assert "reviewed apply exits 0" $?
           test -f "$HOME/.revealui/hooks/m4-sudoers-fs-scanner.js"; assert "M-4 scanner deployed to ~/.revealui/hooks" $?

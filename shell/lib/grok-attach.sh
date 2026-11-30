@@ -73,9 +73,16 @@ rfg_append_grok_compat() {
 }
 
 rfg_seed_grok_compat() {
-  local tmpl dest
+  local tmpl
   tmpl="$(rfg_grok_config_template)" || return 0
-  dest="$(rfg_grok_home)/config.toml"
+  rfg_seed_grok_compat_from "$tmpl" "$(rfg_grok_home)/config.toml"
+}
+
+# Seed dest from an explicit template. The native home apply passes a
+# private copy whose sha256 the reviewed plan lists.
+rfg_seed_grok_compat_from() {
+  local tmpl="$1"
+  local dest="$2"
   mkdir -p "$(dirname "$dest")"
   if [ ! -s "$dest" ]; then
     cp "$tmpl" "$dest"
