@@ -18,8 +18,10 @@
 # (native home, GROK_HOME, REVKIT_CLAUDE_HOME) and one record per published
 # file with the sha256 of its source bytes. Apply re-renders the plan and
 # requires it to equal the reviewed file before any write, then publishes each
-# file from a private copy whose sha256 must match its record. The reviewed
-# sha256 is caller-supplied: the owner hashes the plan file himself.
+# file from a private copy whose sha256 must match its record. Apply first
+# copies the plan into a private 0700 directory and reads only that snapshot,
+# so the plan path cannot change once it is hashed. The reviewed sha256 is
+# caller-supplied: the owner hashes the plan file himself.
 
 revkit_repo_root() {
   if [ -n "${REVKIT_ROOT:-}" ]; then
@@ -173,7 +175,8 @@ revkit_stamp_projection() {
   if revkit_has_projection_marker "$tmp" "$kind"; then
     return 0
   fi
-  stamped="$(mktemp)"
+  # The stamped body is built beside tmp, inside the private apply directory.
+  stamped="$(mktemp "${tmp%/*}/stamped.XXXXXX")" || return 2
   case "$src" in
     *.json)
       awk '
@@ -281,8 +284,8 @@ revkit_copy_file() {
   # Apply publishes a private copy whose sha256 the reviewed plan lists.
   src="$(revkit_publish_source publish "$src" "$dest")" || exit 2
   mkdir -p "$(dirname "$dest")"
-  tmp="$(mktemp)"
-  revkit_stamp_projection "$src" "$tmp"
+  tmp="$(mktemp "$REVKIT_APPLY_TMP/stamp.XXXXXX")" || exit 2
+  revkit_stamp_projection "$src" "$tmp" || exit 2
   if [ -L "$dest" ]; then
     revkit_backup_user_file "$dest"
   elif [ -e "$dest" ]; then
@@ -629,21 +632,26 @@ revkit_bootstrap_control_layer() {
   esac
   [ "${#reviewed}" -eq 64 ] \
     || { revkit_control_layer_refuse "reviewed sha256 must be 64 lowercase hex"; return 2; }
-  digest="$(sha256sum < "$plan" | cut -d ' ' -f 1)"
-  [ "$digest" = "$reviewed" ] \
-    || { revkit_control_layer_refuse "plan digest differs from the reviewed sha256"; return 2; }
-  # Preflight before any write: the live plan (header, destinations and the
-  # sha256 of every source) must equal the reviewed plan exactly.
-  live="$(revkit_control_layer_render "$config")" \
-    || { revkit_control_layer_refuse "cannot render the live plan"; return 2; }
-  reviewed_text="$(cat -- "$plan")"
-  [ "$live" = "$reviewed_text" ] \
-    || { revkit_control_layer_refuse "live sources, destinations or environment differ from the reviewed plan"; return 2; }
+  # Snapshot the plan once, into a private directory, before any check. The
+  # digest, the preflight and every write-time record check read only that
+  # snapshot, so rewriting the plan path after preflight changes nothing.
   (
-    REVKIT_APPLY_PLAN="$plan"
-    REVKIT_APPLY_TMP="$(mktemp -d)" || exit 2
+    REVKIT_APPLY_TMP="$(umask 077 && mktemp -d)" || exit 2
     chmod 0700 "$REVKIT_APPLY_TMP" || exit 2
     trap 'rm -rf -- "$REVKIT_APPLY_TMP"' EXIT
+    REVKIT_APPLY_PLAN="$REVKIT_APPLY_TMP/reviewed-plan"
+    (umask 077 && cp -- "$plan" "$REVKIT_APPLY_PLAN") \
+      || { revkit_control_layer_refuse "cannot snapshot the reviewed plan"; exit 2; }
+    digest="$(sha256sum < "$REVKIT_APPLY_PLAN" | cut -d ' ' -f 1)"
+    [ "$digest" = "$reviewed" ] \
+      || { revkit_control_layer_refuse "plan digest differs from the reviewed sha256"; exit 2; }
+    # Preflight before any write: the live plan (header, destinations and the
+    # sha256 of every source) must equal the reviewed snapshot exactly.
+    live="$(revkit_control_layer_render "$config")" \
+      || { revkit_control_layer_refuse "cannot render the live plan"; exit 2; }
+    reviewed_text="$(cat -- "$REVKIT_APPLY_PLAN")"
+    [ "$live" = "$reviewed_text" ] \
+      || { revkit_control_layer_refuse "live sources, destinations or environment differ from the reviewed plan"; exit 2; }
     revkit_control_layer_steps
   )
   rc=$?

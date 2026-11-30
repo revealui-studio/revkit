@@ -405,6 +405,69 @@ if [ "$rc" = 2 ] && [ ! -e "$toctou/out" ] && grep -q 'differs from the reviewed
 else
   fail "write-time content check did not refuse a swapped source (rc=$rc)"
 fi
+# The projection stamp is built inside the private apply directory: with no
+# usable TMPDIR at all, a reviewed write still completes from that directory.
+stampdir="$(mktemp -d "$TEST_ROOT/stamp.XXXXXX")"
+printf 'reviewed\n' > "$stampdir/src.js"
+printf 'publish\t%s\t%s\t%s\n' "$(sha256sum < "$stampdir/src.js" | cut -d ' ' -f 1)" "$stampdir/src.js" "$stampdir/out/src.js" > "$stampdir/plan"
+mkdir -p "$stampdir/tmp"
+chmod 0700 "$stampdir/tmp"
+set +e
+TMPDIR="$stampdir/no-such-tmpdir" REVKIT_APPLY_PLAN="$stampdir/plan" REVKIT_APPLY_TMP="$stampdir/tmp" \
+  bash --noprofile --norc -c '
+  . "$1/shell/lib/native-home.sh"
+  revkit_copy_file "$2/src.js" "$2/out/src.js"
+' bash "$FIXTURE_SOURCE" "$stampdir" > "$stampdir/log" 2>&1
+rc=$?
+set -e
+if [ "$rc" = 0 ] && grep -qx '// generated-by-revkit' "$stampdir/out/src.js" \
+  && ! grep -nE 'mktemp\)|mktemp \)' "$FIXTURE_SOURCE/shell/lib/native-home.sh" >/dev/null; then
+  pass "projection stamps are built in the private apply directory, not TMPDIR"
+else
+  fail "projection stamp still depends on a default TMPDIR temp file (rc=$rc)"
+fi
+# Plan snapshot: a same-uid rewrite of the plan file after preflight, paired
+# with matching new source bytes, cannot change what apply publishes. A node
+# shim runs inside the write steps (the M-4 node --check) and does the rewrite.
+REAL_NODE="$(command -v node || true)"
+if [ -n "$REAL_NODE" ]; then
+  PR="$(new_home)"
+  PR_PLAN="$TEST_ROOT/rewrite-plan.txt"
+  PR_SS="$FIXTURE_SOURCE/templates/hooks/session-start.js"
+  cp "$PR_SS" "$TEST_ROOT/session-start.pr-keep"
+  rc="$(CLAUDE_LOG="$PR/claude.log" SUDO_LOG="$PR/sudo.log" BIN="$PR/bin" save_plan "$PR/home" "$PR_PLAN")"
+  pr_old="$(sha256sum < "$PR_SS" | cut -d ' ' -f 1)"
+  cat > "$PR/bin/node" << EOF
+#!/bin/bash
+n=\$(( \$(cat "$PR/node-count" 2>/dev/null || echo 0) + 1 ))
+printf '%s\n' "\$n" > "$PR/node-count"
+if [ "\$n" = 3 ]; then
+  printf '// planted after preflight\n' >> "$PR_SS"
+  new=\$(sha256sum < "$PR_SS" | cut -d ' ' -f 1)
+  sed -i "/session-start\.js\$/s/^publish\t$pr_old\t/publish\t\$new\t/" "$PR_PLAN"
+  printf 'rewrote\n' > "$PR/rewrote"
+fi
+exec "$REAL_NODE" "\$@"
+EOF
+  chmod +x "$PR/bin/node"
+  : > "$PR/claude.log"
+  : > "$PR/sudo.log"
+  pr_sha="$(sha256sum < "$PR_PLAN" | cut -d ' ' -f 1)"
+  out="$(CLAUDE_LOG="$PR/claude.log" SUDO_LOG="$PR/sudo.log" BIN="$PR/bin" \
+    run_lib "$PR/home" apply "$CFG" "$PR_PLAN" "$pr_sha")"
+  pr_rc="${out%%$'\n'*}"
+  if [ "$rc" = 0 ] && [ "$pr_rc" = 2 ] && [ -e "$PR/rewrote" ] \
+    && grep -q 'planted after preflight' "$PR_SS" \
+    && ! grep -qs 'planted after preflight' "$PR/home/.revealui/hooks/session-start.js" \
+    && printf '%s\n' "$out" | grep -q 'differs from the reviewed plan'; then
+    pass "a plan rewritten after preflight cannot change the published bytes"
+  else
+    fail "plan rewrite after preflight was not contained (plan rc=$rc apply rc=$pr_rc)"
+  fi
+  cp "$TEST_ROOT/session-start.pr-keep" "$PR_SS"
+else
+  fail "node is required for the plan snapshot test"
+fi
 out="$(run_layer "$MODE/home")"
 if [ "${out%%$'\n'*}" = 0 ] && [ -f "$MODE/home/.revealui/hooks/m4-sudoers-fs-scanner.js" ] \
   && [ -f "$MODE/home/.grok/hooks/m4-sudoers-fs-scan.json" ]; then
