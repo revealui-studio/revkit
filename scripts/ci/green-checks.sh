@@ -8,16 +8,20 @@
 # hit fails the push. --allow-skip does not hide that.
 #
 # The watchlist gate accepts only the private watchlist file
-# $HOME/.config/revealfleet/client-name-watchlist: a regular file (not a
+# <home>/.config/revealfleet/client-name-watchlist: a regular file (not a
 # symlink), owned by the user running the push, mode 600, not empty. The
 # scan runs with CLIENT_NAME_WATCHLIST_FILE_ONLY=1, so CLIENT_NAME_PATTERNS
 # and a repo-local .client-name-watchlist.local cannot stand in for it. A
 # missing or loose list fails the push.
 #
 # The client-leak scanner gets its tag|literal|reason lines the same way: only
-# from the private file $HOME/.config/revealfleet/client-leak-patterns (same
+# from the private file <home>/.config/revealfleet/client-leak-patterns (same
 # checks), passed in as CLIENT_LEAK_PATTERNS, so a caller's variable or a
 # repo-local .client-name-watchlist.local cannot stand in for it.
+#
+# <home> is the account's home from the passwd database (getent passwd, field
+# 6), not $HOME, so pointing HOME at a folder of placeholder lists does not
+# pass the gate. No passwd entry, or a home that is not absolute, fails.
 set -euo pipefail
 
 while [ $# -gt 0 ]; do
@@ -64,8 +68,31 @@ private_list_ok() {
   fi
 }
 
-WATCHLIST="${HOME:?HOME is not set}/.config/revealfleet/client-name-watchlist"
-LEAK_LIST="$HOME/.config/revealfleet/client-leak-patterns"
+account_home() {
+  local entry home
+  if ! command -v getent >/dev/null 2>&1; then
+    echo "[green-checks] error: getent not found; cannot find the account home" >&2
+    return 1
+  fi
+  if ! entry="$(getent passwd "$(id -un)")" || [ -z "$entry" ]; then
+    echo "[green-checks] error: no passwd entry for $(id -un)" >&2
+    return 1
+  fi
+  home="$(printf '%s\n' "$entry" | head -n 1 | cut -d: -f6)"
+  case "$home" in
+    /*) printf '%s\n' "$home" ;;
+    *)
+      echo "[green-checks] error: passwd home for $(id -un) is not an absolute path" >&2
+      return 1
+      ;;
+  esac
+}
+
+if ! ACCOUNT_HOME="$(account_home)"; then
+  exit 1
+fi
+WATCHLIST="$ACCOUNT_HOME/.config/revealfleet/client-name-watchlist"
+LEAK_LIST="$ACCOUNT_HOME/.config/revealfleet/client-leak-patterns"
 
 fail=0
 if private_list_ok "$LEAK_LIST" "client-leak pattern list"; then

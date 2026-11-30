@@ -134,7 +134,16 @@ STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$gc/scripts/check-no-private-leaks.sh"
 gcleak="$gchome/.config/revealfleet/client-leak-patterns"
 (umask 077 && printf '%s\n' "client|${ABSENT}|placeholder" > "$gcleak")
-GC=(env HOME="$gchome" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)
+# green-checks takes the account home from getent passwd, not $HOME. A stub
+# getent on PATH points it at the fixture home; HOME stays unrelated.
+stubbin="$TMP/stub-bin"
+mkdir -p "$stubbin"
+make_getent() {
+  printf '#!/usr/bin/env bash\n%s\n' "$1" > "$stubbin/getent"
+  chmod +x "$stubbin/getent"
+}
+make_getent "printf '%s\\n' \"\$2:x:$(id -u):$(id -g)::$gchome:/bin/bash\""
+GC=(env PATH="$stubbin:$PATH" HOME="$TMP/unrelated-home" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)
 
 out="$(run_expect 1 "${GC[@]}")"
 assert_has "$out" "client-name watchlist must be a regular file" "green-checks fails without the private list"
@@ -185,6 +194,23 @@ printf '%s\n' "$TERM" > "$gclist"
 out="$(run_expect 1 "${GC[@]}")"
 assert_has "$out" "[LEAK:client-name]" "green-checks reports a hit from the private list"
 rm -f "$gc/seeded.txt"
+
+# A HOME decoy: valid placeholder lists under $HOME do not count when the
+# passwd home has none.
+decoy="$TMP/decoy-home/.config/revealfleet"
+mkdir -p "$decoy" "$TMP/empty-home"
+(umask 077 && printf '%s\n' "$ABSENT" > "$decoy/client-name-watchlist" && printf '%s\n' "client|${ABSENT}|placeholder" > "$decoy/client-leak-patterns")
+make_getent "printf '%s\\n' \"\$2:x:$(id -u):$(id -g)::$TMP/empty-home:/bin/bash\""
+out="$(run_expect 1 env PATH="$stubbin:$PATH" HOME="$TMP/decoy-home" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
+assert_has "$out" "must be a regular file" "a HOME decoy does not pass green-checks"
+assert_has "$out" "$TMP/empty-home/.config/revealfleet/client-name-watchlist" "green-checks reads the passwd home"
+make_getent "exit 2"
+out="$(run_expect 1 env PATH="$stubbin:$PATH" HOME="$TMP/decoy-home" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
+assert_has "$out" "no passwd entry" "green-checks fails closed without a passwd entry"
+make_getent "printf '%s\\n' 'someone:x:1:1::relative/home:/bin/bash'"
+out="$(run_expect 1 env PATH="$stubbin:$PATH" HOME="$TMP/decoy-home" bash "$gc/scripts/ci/green-checks.sh" --allow-skip)"
+assert_has "$out" "not an absolute path" "green-checks refuses a relative passwd home"
+make_getent "printf '%s\\n' \"\$2:x:$(id -u):$(id -g)::$gchome:/bin/bash\""
 
 # The client-leak list follows the same private file rule.
 printf '%s\n' "$ABSENT" > "$gclist"
@@ -246,6 +272,14 @@ fi
 printf 'seed %s and %s\n' "$TERM" "$LITERAL_DOT" > "$TMP/ci-seeded.txt"
 out="$(run_expect 1 env CLIENT_NAME_WATCHLIST_FILE="$rt/client-name-watchlist" CLIENT_NAME_WATCHLIST_FILE_ONLY=1 CLIENT_NAME_WATCHLIST_REQUIRED=1 bash "$SCAN" "$TMP/ci-seeded.txt")"
 assert_has "$out" "[LEAK:client-name]" "the CI file carries field 2 of each secret line"
+if ! grep -qxF -- "$LITERAL_DOT" "$rt/client-name-watchlist"; then
+  echo "FAIL: the CI file must hold field 2 trimmed (no padding)" >&2
+  exit 1
+fi
+if [[ "$(grep -c . "$rt/client-name-watchlist")" != "2" ]]; then
+  echo "FAIL: the CI file must hold exactly the two valid terms" >&2
+  exit 1
+fi
 printf 'seed %s\n' "$OTHER" > "$TMP/ci-comment.txt"
 out="$(run_expect 0 env CLIENT_NAME_WATCHLIST_FILE="$rt/client-name-watchlist" CLIENT_NAME_WATCHLIST_FILE_ONLY=1 bash "$SCAN" "$TMP/ci-comment.txt")"
 assert_has "$out" "OK - no watchlist terms" "comment lines in the secret are skipped"

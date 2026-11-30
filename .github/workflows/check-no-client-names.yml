@@ -4,8 +4,8 @@ name: Client-name watchlist gate
 #
 # The watchlist comes from the org Actions secret CLIENT_LEAK_PATTERNS (one
 # tag|literal|reason line per line, the same list check-client-leaks.yml
-# uses). A setup step writes field 2 of each line to a mode 0600 file under
-# $RUNNER_TEMP, outside the checkout. Both scan steps point
+# uses). A setup step writes field 2 of each line, trimmed, to a mode 0600
+# file under $RUNNER_TEMP, outside the checkout. Both scan steps point
 # CLIENT_NAME_WATCHLIST_FILE at it with CLIENT_NAME_WATCHLIST_FILE_ONLY=1 and
 # CLIENT_NAME_WATCHLIST_REQUIRED=1. A missing or empty secret (for example on a
 # fork pull request) leaves the file empty, so the scan fails closed (exit 2).
@@ -50,7 +50,7 @@ jobs:
           umask 077
           f="$RUNNER_TEMP/client-name-watchlist"
           printf '%s\n' "${CLIENT_LEAK_PATTERNS:-}" \
-            | awk -F'|' '$0 !~ /^[[:space:]]*#/ && NF >= 3 && $2 != "" { print $2 }' > "$f"
+            | awk -F'|' '$0 !~ /^[[:space:]]*#/ && NF >= 3 { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); if ($2 != "") print $2 }' > "$f"
           chmod 600 "$f"
       - name: Run watchlist file scan
         env:

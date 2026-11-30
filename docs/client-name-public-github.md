@@ -31,7 +31,9 @@ Layer B is two gates that stay side by side. Neither replaces the other.
 
 `scripts/check-no-private-leaks.sh` is a different companion. It catches paths, hostnames, license-shaped strings, and machine homes. It does not catch people or business identifiers.
 
-`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. The pre-push gate (`scripts/ci/green-checks.sh`) passes the list only from the private file `$HOME/.config/revealfleet/client-leak-patterns` (regular file, owned by the user, mode 600, not empty), so a caller's variable or the repo-local file cannot stand in for it. Add new lines to the org secret, never to a committed file. The watchlist gate reads field 2 of the same secret in public CI (see Layer B) and has no inactive mode. Do not delete either scanner.
+`check-client-leaks.sh` does not keep its literal pattern list in git. Public CI passes `CLIENT_LEAK_PATTERNS` into the shared scanner action. An empty or missing secret fails closed (exit 2). Locally, export that variable or add `tag|literal|reason` lines to `.client-name-watchlist.local`. If neither source is present, the script prints a warning and exits 2. The pre-push gate (`scripts/ci/green-checks.sh`) passes the list only from the private file `~/.config/revealfleet/client-leak-patterns` (home from the passwd entry, not `$HOME`; a regular file, owned by the user, mode 600, not empty), so a caller's variable or the repo-local file cannot stand in for it. Add new lines to the org secret, never to a committed file. The watchlist gate reads field 2 of the same secret in public CI (see Layer B) and has no inactive mode. Do not delete either scanner.
+
+Keep one source for both local files: the revvault entry `revealfleet/client-leak-patterns`. Write `client-leak-patterns` from it, and build `client-name-watchlist` from its field 2, trimmed, the same way the CI setup step does. Refresh the org secret from that same entry.
 
 Public repos must never contain the real watchlist. The watchlist gate loads patterns from the first found of:
 
@@ -41,7 +43,7 @@ Public repos must never contain the real watchlist. The watchlist gate loads pat
 
 `CLIENT_NAME_WATCHLIST_FILE_ONLY=1` keeps only source 1: the repo-local file and `CLIENT_NAME_PATTERNS` are ignored, and an unset `CLIENT_NAME_WATCHLIST_FILE` is exit 2.
 
-If no watchlist is present, the script fails closed: exit 2, a setup error, never a silent pass. There is no opt-out, in CI or anywhere else. `CLIENT_NAME_WATCHLIST_REQUIRED=1` is still accepted and matches the default. `scripts/ci/green-checks.sh` (the pre-push content gate) accepts only the private file `$HOME/.config/revealfleet/client-name-watchlist`: a regular file, not a symlink, owned by the user, mode 600, not empty. It runs the scan with `CLIENT_NAME_WATCHLIST_FILE_ONLY=1`, so a placeholder in `CLIENT_NAME_PATTERNS` or `.client-name-watchlist.local` cannot make a push pass. Layer A still runs daily. The missing-list check happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
+If no watchlist is present, the script fails closed: exit 2, a setup error, never a silent pass. There is no opt-out, in CI or anywhere else. `CLIENT_NAME_WATCHLIST_REQUIRED=1` is still accepted and matches the default. `scripts/ci/green-checks.sh` (the pre-push content gate) accepts only the private file `~/.config/revealfleet/client-name-watchlist` (home from the passwd entry, not `$HOME`): a regular file, not a symlink, owned by the user, mode 600, not empty. It runs the scan with `CLIENT_NAME_WATCHLIST_FILE_ONLY=1`, so a placeholder in `CLIENT_NAME_PATTERNS` or `.client-name-watchlist.local` cannot make a push pass. Layer A still runs daily. The missing-list check happens before any commit scan, so a missing watchlist does not fail on a bad rev-range.
 
 Exit codes: 0 clean, 1 violation, 2 setup error. `LEAK_JSON=1` prints a one-line JSON object.
 
@@ -87,7 +89,7 @@ Example template (placeholders only, such as `buyer_example` and `agency_client_
 
 `.github/workflows/check-no-client-names.yml` runs the file scan, and on `pull_request` it also runs `--commits` for `base..HEAD` plus the pull request title. The watchlist comes from the org Actions secret `CLIENT_LEAK_PATTERNS`, the same `tag|literal|reason` list the client-leak scanner uses:
 
-1. A setup step, the only step that sees the secret, writes field 2 of each line to `$RUNNER_TEMP/client-name-watchlist`, mode `0600`, outside the checkout. It never echoes the secret.
+1. A setup step, the only step that sees the secret, writes field 2 of each line, trimmed, to `$RUNNER_TEMP/client-name-watchlist`, mode `0600`, outside the checkout. It never echoes the secret.
 2. Both scan steps export `CLIENT_NAME_WATCHLIST_FILE` to that path with `CLIENT_NAME_WATCHLIST_FILE_ONLY=1` and `CLIENT_NAME_WATCHLIST_REQUIRED=1`.
 3. A missing or empty secret, as on a fork pull request, leaves the file empty, so the job fails closed (exit 2).
 
