@@ -2,19 +2,29 @@ name: Issue + PR Body Leak Scan
 
 # Thin caller. Logic for non-name rules is in the org-shared reusable workflow:
 #   revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml
-# Requires .gitleaks.issues.toml on this repo's default branch.
+# Requires .gitleaks.issues.toml and scripts/check-client-leaks.sh on this
+# repo's default branch.
+#
+# Pull request bodies arrive through workflow_run of the unprivileged PR Event
+# Relay. A base-loaded pull request trigger is blocked by default from Dec 2,
+# 2026. The reusable resolves the open pull request at the relay run's exact
+# head and reads its body as data. It does not check out pull request code.
+# Pass only the one secret the reusable needs. Do not inherit secrets.
 #
 # Name rules are not in that toml. The client-name-bodies job runs
 # scripts/check-client-leaks.sh against the event body with the org secret
-# CLIENT_LEAK_PATTERNS. Match text is not printed. A missing secret fails closed.
+# CLIENT_LEAK_PATTERNS. On a relay run it reads the pull request body through
+# the API, not from a checkout of the head. Match text is not printed. A
+# missing secret fails closed.
 
 on:
   issues:
     types: [opened, edited]
-  pull_request_target:
-    types: [opened, edited]
   issue_comment:
     types: [created, edited]
+  workflow_run:
+    workflows: [PR Event Relay]
+    types: [completed]
 
 permissions:
   issues: write
@@ -22,45 +32,95 @@ permissions:
   contents: read
 
 concurrency:
-  group: leak-scan-${{ github.event.issue.number || github.event.pull_request.number }}-${{ github.event.action }}
+  group: leak-scan-${{ github.event.issue.number || github.event.workflow_run.head_sha }}-${{ github.event.action }}
   cancel-in-progress: false
 
 jobs:
   scan:
-    uses: revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml@ed893dec79c02c60604d566a03ddfb305e9358fe
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
+    uses: revealui-studio/.github/.github/workflows/issue-leak-scan-reusable.yml@8284f4b3b5b55beabaae5fb2cfb595c8515b5099
     secrets:
       client_leak_patterns: ${{ secrets.CLIENT_LEAK_PATTERNS }}
 
   client-name-bodies:
     name: Client-leak scan of issue and PR bodies
-    # Same bot skip as the shared reusable workflow.
+    # Same bot skip as the shared reusable workflow. Relay runs are pull_request
+    # events only; other workflow_run completions do not scan.
     if: >-
-      github.actor != 'github-actions[bot]'
+      (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')
+      && github.actor != 'github-actions[bot]'
       && github.actor != 'dependabot[bot]'
       && github.actor != 'chatgpt-codex-connector[bot]'
       && (github.event.comment == null || github.event.comment.user.type != 'Bot')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      # pull_request_target: default checkout is the base ref, not the PR head.
-      # Do not check out untrusted head code while this job holds the secret.
+      # Default branch only. Do not check out untrusted head code while this
+      # job holds the secret.
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           fetch-depth: 1
 
       - name: Write event body outside the checkout
+        id: body
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('node:fs');
+
+            // A workflow_run event from the unprivileged relay carries no body.
+            // Resolve the open pull request at the relay run's exact head and
+            // read its body as data. Never check out that head.
+            async function relayPullRequest() {
+              const wr = context.payload.workflow_run;
+              if (!wr || wr.event !== 'pull_request') return null;
+              const headSha = String(wr.head_sha || '');
+              if (!/^[0-9a-f]{40}$/.test(headSha)) return null;
+              const { owner, repo } = context.repo;
+              let candidates = [];
+              for (const item of wr.pull_requests || []) {
+                const { data } = await github.rest.pulls.get({
+                  owner,
+                  repo,
+                  pull_number: item.number,
+                });
+                candidates.push(data);
+              }
+              const headOwner = wr.head_repository?.owner?.login;
+              if (candidates.length === 0 && headOwner && wr.head_branch) {
+                candidates = await github.paginate(github.rest.pulls.list, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  head: `${headOwner}:${wr.head_branch}`,
+                  per_page: 100,
+                });
+              }
+              const matches = candidates.filter((pr) => pr && pr.state === 'open' && pr.head?.sha === headSha);
+              if (matches.length !== 1) {
+                core.info(`Relay run resolved to ${matches.length} open pull requests at its head; nothing to scan.`);
+                return null;
+              }
+              return matches[0];
+            }
+
+            const relayPr = context.payload.workflow_run ? await relayPullRequest() : null;
             const body =
               context.payload.comment?.body
               ?? context.payload.issue?.body
               ?? context.payload.pull_request?.body
+              ?? relayPr?.body
               ?? '';
+            const issueNumber =
+              context.payload.issue?.number
+              ?? context.payload.pull_request?.number
+              ?? relayPr?.number;
             fs.mkdirSync('/tmp/scan-payload', { recursive: true });
             fs.writeFileSync('/tmp/scan-payload/body.txt', body, { encoding: 'utf8', mode: 0o600 });
+            core.setOutput('empty', body.length === 0 ? 'true' : 'false');
+            core.setOutput('number', issueNumber ? String(issueNumber) : '');
 
       - name: Scan body with secret-backed patterns
         id: scan
@@ -89,11 +149,11 @@ jobs:
       - name: Comment when the body matches
         if: steps.scan.outputs.code == '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          ISSUE_NUMBER: ${{ steps.body.outputs.number }}
         with:
           script: |
-            const issueNumber =
-              context.payload.issue?.number
-              ?? context.payload.pull_request?.number;
+            const issueNumber = Number(process.env.ISSUE_NUMBER || '0');
             if (!issueNumber) {
               core.setFailed('Client-leak scan matched, but no issue number was available.');
               return;
@@ -126,4 +186,6 @@ jobs:
 
       - name: Fail when the scan is not clean
         if: steps.scan.outputs.code != '0'
-        run: exit "${{ steps.scan.outputs.code }}"
+        env:
+          SCAN_CODE: ${{ steps.scan.outputs.code }}
+        run: exit "${SCAN_CODE:-2}"
