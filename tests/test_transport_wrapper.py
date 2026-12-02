@@ -119,7 +119,7 @@ class TransportWrapperTests(unittest.TestCase):
                     shutil.copyfile(hang, root / "bin/python3")
                     (root / "bin/python3").chmod(0o755)
                 process = subprocess.Popen(["bash", str(helper)],
-                                           env={**os.environ, "PATH": str(root / "bin") + ":/usr/bin:/bin",
+                                           env={"HOME": str(root), "PATH": str(root / "bin") + ":/usr/bin:/bin",
                                                 "TEST_CHILD_READY": str(ready_file),
                                                 "TEST_TIMEOUT_PID": str(timeout_pid_file)},
                                            stdin=subprocess.DEVNULL,
