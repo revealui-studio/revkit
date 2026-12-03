@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/test-wsl-dns-drop-in.sh
-# Opt-in install and revert of the systemd-resolved DNS drop-in, without root.
+# Default Windows DNS, opt-in resolved drop-in, and revert, without root.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,6 +11,11 @@ pass=0
 fail=0
 pass() { echo "  PASS  $*"; pass=$((pass + 1)); }
 fail() { echo "  FAIL  $*"; fail=$((fail + 1)); }
+
+gen_resolv_value() {
+  local file="$1"
+  sed -n -E 's/^[[:space:]]*generateResolvConf[[:space:]]*=[[:space:]]*//p' "$file" | head -n 1 | tr -d '[:space:]'
+}
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -23,6 +28,18 @@ if [ ! -f "$SRC" ]; then
   fail "source drop-in missing: $SRC"
 else
   pass "source drop-in present"
+fi
+
+if grep -qE '^[[:space:]]*generateResolvConf[[:space:]]*=[[:space:]]*true' "$ROOT/shell/config/wsl.conf"; then
+  pass "shipped wsl.conf sets generateResolvConf=true"
+else
+  fail "shipped wsl.conf must set generateResolvConf=true"
+fi
+
+if grep -qE '^[[:space:]]*generateResolvConf[[:space:]]*=[[:space:]]*false' "$ROOT/shell/config/wsl.conf"; then
+  fail "shipped wsl.conf still assigns generateResolvConf=false"
+else
+  pass "shipped wsl.conf does not assign generateResolvConf=false"
 fi
 
 unset REVKIT_WSL_DNS
@@ -68,6 +85,40 @@ if grep -n $'\r' "$SRC" >/dev/null 2>&1; then
   fail "source drop-in has CR characters"
 else
   pass "source drop-in is LF"
+fi
+
+# Temp-root apply/revert, mirroring setup-wsl-boot.sh dests.
+export REV_DNS_DROPIN_SRC="$SRC"
+export REV_DNS_DROPIN_DEST="$TMP/etc/systemd/resolved.conf.d/10-wsl-dns.conf"
+export REV_WSL_CONF_DEST="$TMP/etc/wsl.conf"
+export REV_RESOLV_CONF_DEST="$TMP/etc/resolv.conf"
+export REV_RESOLV_STUB_TARGET="$TMP/run/systemd/resolve/stub-resolv.conf"
+mkdir -p "$TMP/etc" "$(dirname "$REV_RESOLV_STUB_TARGET")"
+: > "$REV_RESOLV_STUB_TARGET"
+cp "$ROOT/shell/config/wsl.conf" "$REV_WSL_CONF_DEST"
+
+if [ "$(gen_resolv_value "$REV_WSL_CONF_DEST")" = "true" ] && [ ! -e "$REV_DNS_DROPIN_DEST" ] && [ ! -L "$REV_RESOLV_CONF_DEST" ]; then
+  pass "default: generateResolvConf=true, no drop-in, no stub symlink"
+else
+  fail "default state should be generateResolvConf=true with no drop-in and no stub"
+fi
+
+revkit_wsl_conf_set_generate_resolv_conf false "$REV_WSL_CONF_DEST"
+revkit_wsl_dns_install
+revkit_wsl_dns_point_resolv_at_stub "$REV_RESOLV_CONF_DEST" "$REV_RESOLV_STUB_TARGET"
+if [ "$(gen_resolv_value "$REV_WSL_CONF_DEST")" = "false" ] && [ -f "$REV_DNS_DROPIN_DEST" ] && [ -L "$REV_RESOLV_CONF_DEST" ] && [ "$(readlink "$REV_RESOLV_CONF_DEST")" = "$REV_RESOLV_STUB_TARGET" ]; then
+  pass "opt-in: generateResolvConf=false, drop-in installed, stub symlink set"
+else
+  fail "opt-in did not set false plus drop-in plus stub symlink"
+fi
+
+revkit_wsl_dns_remove
+revkit_wsl_conf_set_generate_resolv_conf true "$REV_WSL_CONF_DEST"
+revkit_wsl_dns_restore_resolv "$REV_RESOLV_CONF_DEST" "$REV_RESOLV_STUB_TARGET"
+if [ "$(gen_resolv_value "$REV_WSL_CONF_DEST")" = "true" ] && [ ! -e "$REV_DNS_DROPIN_DEST" ] && [ ! -e "$REV_RESOLV_CONF_DEST" ]; then
+  pass "revert: generateResolvConf=true, drop-in removed, stub symlink removed"
+else
+  fail "revert did not restore generateResolvConf=true and default resolv.conf behavior"
 fi
 
 echo "=== $pass passed, $fail failed ==="

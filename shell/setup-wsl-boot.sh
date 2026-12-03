@@ -150,9 +150,11 @@ if [ "${1:-}" = "--revert" ]; then
         echo "  Not present, skipping"
     fi
 
-    # --- Step 5: Remove optional DNS drop-in and reload systemd ---
-    echo "[5/5] Removing optional DNS drop-in and reloading systemd..."
-    revkit_wsl_dns_remove
+    # --- Step 5: Revert optional DNS and restore Windows-provided DNS ---
+    echo "[5/5] Reverting optional DNS drop-in and restoring generateResolvConf=true..."
+    revkit_wsl_dns_remove "$REV_DNS_DROPIN_SYSTEM_DEST"
+    revkit_wsl_conf_set_generate_resolv_conf true /etc/wsl.conf
+    revkit_wsl_dns_restore_resolv /etc/resolv.conf /run/systemd/resolve/stub-resolv.conf
     revkit_wsl_dns_reload
     systemctl daemon-reload
     echo "  Done"
@@ -160,8 +162,8 @@ if [ "${1:-}" = "--revert" ]; then
     echo ""
     echo "=== Revert Complete ==="
     echo ""
-    echo "Note: /etc/wsl.conf was NOT reverted (managed by bootstrap)."
-    echo "Restart WSL from Windows to apply: wsl --shutdown"
+    echo "Note: generateResolvConf was restored to true in /etc/wsl.conf."
+    echo "Run wsl --shutdown from Windows so wsl.conf and resolv.conf take effect."
     echo ""
     exit 0
 fi
@@ -179,11 +181,15 @@ echo "[1/6] Deploying wsl.conf -> /etc/wsl.conf..."
 deploy_config "$CONFIG_DIR/wsl.conf" /etc/wsl.conf
 echo "  Copied (boot-critical, not symlinked)"
 if revkit_wsl_dns_should_install; then
-    echo "[1b] Installing optional systemd-resolved DNS drop-in (REVKIT_WSL_DNS)..."
+    echo "[1b] Installing optional systemd-resolved DNS (REVKIT_WSL_DNS)..."
+    revkit_wsl_conf_set_generate_resolv_conf false /etc/wsl.conf
     revkit_wsl_dns_install
+    revkit_wsl_dns_point_resolv_at_stub /etc/resolv.conf /run/systemd/resolve/stub-resolv.conf
     revkit_wsl_dns_reload
+    echo "  Opt-in DNS is in place. Run wsl --shutdown from Windows so the wsl.conf change takes effect."
 else
-    echo "[1b] Skipping optional systemd-resolved DNS drop-in (default off; set REVKIT_WSL_DNS=1 to opt in)."
+    echo "[1b] Skipping optional systemd-resolved DNS drop-in (default off; Windows-provided DNS via generateResolvConf=true). Set REVKIT_WSL_DNS=1 to opt in."
+    echo "  If you changed wsl.conf, run wsl --shutdown from Windows for it to take effect."
 fi
 
 # --- Step 2: Mask unnecessary services ---
