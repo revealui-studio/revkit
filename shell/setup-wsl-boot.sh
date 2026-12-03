@@ -183,7 +183,7 @@ echo "  Copied (boot-critical, not symlinked)"
 if revkit_wsl_dns_should_install; then
     echo "[1b] Installing optional systemd-resolved DNS (REVKIT_WSL_DNS)..."
     revkit_wsl_conf_set_generate_resolv_conf false /etc/wsl.conf
-    revkit_wsl_dns_install
+    revkit_wsl_dns_install "$REV_DNS_DROPIN_SRC"
     revkit_wsl_dns_point_resolv_at_stub /etc/resolv.conf /run/systemd/resolve/stub-resolv.conf
     revkit_wsl_dns_reload
     echo "  Opt-in DNS is in place. Run wsl --shutdown from Windows so the wsl.conf change takes effect."

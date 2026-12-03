@@ -5,7 +5,6 @@
 # Privileged callers must pass an explicit dest to revkit_wsl_dns_remove.
 # REV_DNS_DROPIN_DEST is a test-only override and must be ignored by sudo paths.
 
-REV_DNS_DROPIN_NAME="10-wsl-dns.conf"
 REV_DNS_DROPIN_SYSTEM_DEST="/etc/systemd/resolved.conf.d/10-wsl-dns.conf"
 REV_DNS_DROPIN_SRC="${REV_DNS_DROPIN_SRC:-}"
 REV_DNS_DROPIN_DEST="${REV_DNS_DROPIN_DEST:-$REV_DNS_DROPIN_SYSTEM_DEST}"
