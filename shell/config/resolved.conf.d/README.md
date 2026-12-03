@@ -30,7 +30,8 @@
 #
 # Remove:
 #   bash bootstrap.sh --revert
-#     (removes the DNS drop-in only and reloads systemd-resolved)
+#     (removes /etc/systemd/resolved.conf.d/10-wsl-dns.conf even if
+#     you created that file yourself, and reloads systemd-resolved)
 #   sudo bash shell/setup-wsl-boot.sh --revert
 #     (full WSL boot revert, including the DNS drop-in, restoring
 #     generateResolvConf=true and default resolv.conf behavior)

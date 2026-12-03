@@ -21,6 +21,7 @@ function Mount-WSLDev {
         [string]$TriggerSource = 'manual'
     )
 
+    # Get-RevkitWslDistro / wsl --list names are those visible to the current Windows user.
     $WslDistro = Get-RevkitWslDistro
     $logDir = Get-ModuleLogPath
     $logFile = Join-Path $logDir 'mount-sandbox.log'

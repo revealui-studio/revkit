@@ -7,6 +7,7 @@
 #
 # Failure mode: warn on stderr and leave REVEALUI_LICENSE_KEY unset.
 # Never abort shell init if revvault is missing or the lookup is empty.
+# Unsetting a key inherited from the environment is intended: a stale key must not outlive its source.
 # The key is never printed. xtrace is disabled around the lookup so a
 # traced shell cannot leak the value.
 
