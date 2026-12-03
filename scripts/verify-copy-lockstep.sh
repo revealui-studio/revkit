@@ -139,7 +139,7 @@ if [[ -d "$REF_ROOT" ]]; then
       problems=$((problems + 1))
     fi
   done < <(find "$REF_ROOT" -type f ! -name '*.revkit-bak-*' -print0)
-  if find "$REF_ROOT" -type l ! -name '*.revkit-bak-*' -print -quit | grep -q .; then
+  if [ -n "$(find "$REF_ROOT" -type l ! -name '*.revkit-bak-*' -print -quit)" ]; then
     echo "  .revealui/content contains a symlink; native policy must be real files" >&2
     problems=$((problems + 1))
   fi
