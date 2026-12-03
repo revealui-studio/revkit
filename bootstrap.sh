@@ -10,8 +10,8 @@
 #   bash bootstrap.sh                  # install (claude adapter off)
 #   bash bootstrap.sh --dry-run        # preview steps, make no changes
 #   bash bootstrap.sh --claude-adapter # also project ~/.claude from ~/.revealui
-#   bash bootstrap.sh --revert         # WSL: remove the optional DNS drop-in
-#                                      # (calls shell/setup-wsl-boot.sh --revert)
+#   bash bootstrap.sh --revert         # WSL: remove the optional DNS drop-in only
+#                                      # (full boot revert: shell/setup-wsl-boot.sh --revert)
 #
 # REVKIT_CLAUDE_ADAPTER=1 is the same opt-in as --claude-adapter.
 # REVKIT_BOOTSTRAP_ONLY=control runs only the native control layer (tests).
@@ -55,16 +55,16 @@ if [ "$REVERT" -eq 1 ]; then
     echo "bootstrap --revert is only implemented on WSL (optional DNS drop-in removal)." >&2
     exit 1
   fi
-  BOOT_SCRIPT="$SCRIPT_DIR/shell/setup-wsl-boot.sh"
-  if [ ! -f "$BOOT_SCRIPT" ]; then
-    echo "ERROR: $BOOT_SCRIPT not found." >&2
-    exit 1
-  fi
+  # shellcheck disable=SC1091
+  . "$SCRIPT_DIR/shell/lib/wsl-dns.sh"
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf '  [dry-run] would run %s --revert\n' "$BOOT_SCRIPT"
+    printf '  [dry-run] would remove %s and reload systemd-resolved\n' "$REV_DNS_DROPIN_DEST"
     exit 0
   fi
-  sudo bash "$BOOT_SCRIPT" --revert
+  echo "=== RevKit Bootstrap revert (optional DNS drop-in only) ==="
+  DNS_LIB="$SCRIPT_DIR/shell/lib/wsl-dns.sh"
+  DNS_DEST="$REV_DNS_DROPIN_DEST"
+  sudo env DNS_LIB="$DNS_LIB" REV_DNS_DROPIN_DEST="$DNS_DEST" bash -c '. "$DNS_LIB"; revkit_wsl_dns_remove; revkit_wsl_dns_reload'
   exit $?
 fi
 

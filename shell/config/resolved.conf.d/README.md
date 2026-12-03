@@ -19,6 +19,8 @@
 #
 # Remove:
 #   bash bootstrap.sh --revert
+#     (removes the DNS drop-in only and reloads systemd-resolved)
 #   sudo bash shell/setup-wsl-boot.sh --revert
+#     (full WSL boot revert, including the DNS drop-in)
 #   Or delete /etc/systemd/resolved.conf.d/10-wsl-dns.conf and run
 #   systemctl try-reload-or-restart systemd-resolved
