@@ -14,6 +14,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONFIG_DIR="$SCRIPT_DIR/config"
 
+# Optional DNS drop-in helpers (REVKIT_WSL_DNS=1 to install).
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/lib/wsl-dns.sh"
+REV_DNS_DROPIN_SRC="$CONFIG_DIR/resolved.conf.d/10-wsl-dns.conf"
+
 # Deploy a config file (stripping CRLF) without ever truncating the destination
 # on a missing or unreadable source. A naive `sed ... > "$dest"` truncates $dest
 # BEFORE sed runs, so a missing source leaves a 0-byte boot-critical file and,
@@ -145,8 +150,10 @@ if [ "${1:-}" = "--revert" ]; then
         echo "  Not present, skipping"
     fi
 
-    # --- Step 5: Reload systemd ---
-    echo "[5/5] Reloading systemd daemon..."
+    # --- Step 5: Remove optional DNS drop-in and reload systemd ---
+    echo "[5/5] Removing optional DNS drop-in and reloading systemd..."
+    revkit_wsl_dns_remove
+    revkit_wsl_dns_reload
     systemctl daemon-reload
     echo "  Done"
 
@@ -171,11 +178,13 @@ echo ""
 echo "[1/6] Deploying wsl.conf -> /etc/wsl.conf..."
 deploy_config "$CONFIG_DIR/wsl.conf" /etc/wsl.conf
 echo "  Copied (boot-critical, not symlinked)"
-echo "[1b] Deploying systemd-resolved DNS drop-in..."
-mkdir -p /etc/systemd/resolved.conf.d
-deploy_config "$CONFIG_DIR/resolved.conf.d/10-wsl-dns.conf" /etc/systemd/resolved.conf.d/10-wsl-dns.conf
-echo "  Copied /etc/systemd/resolved.conf.d/10-wsl-dns.conf"
-systemctl try-reload-or-restart systemd-resolved 2>/dev/null || true
+if revkit_wsl_dns_should_install; then
+    echo "[1b] Installing optional systemd-resolved DNS drop-in (REVKIT_WSL_DNS)..."
+    revkit_wsl_dns_install
+    revkit_wsl_dns_reload
+else
+    echo "[1b] Skipping optional systemd-resolved DNS drop-in (default off; set REVKIT_WSL_DNS=1 to opt in)."
+fi
 
 # --- Step 2: Mask unnecessary services ---
 echo "[2/6] Masking unnecessary services..."
