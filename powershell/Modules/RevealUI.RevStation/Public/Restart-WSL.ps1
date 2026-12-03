@@ -5,7 +5,7 @@ function Restart-WSL {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     [OutputType([void])]
     param(
-        [string]$Distribution = 'Ubuntu'
+        [string]$Distribution = (Get-RevkitWslDistro)
     )
 
     if (-not $PSCmdlet.ShouldProcess('WSL', 'Shutdown and restart')) {

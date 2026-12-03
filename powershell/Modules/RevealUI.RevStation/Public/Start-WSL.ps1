@@ -5,7 +5,7 @@ function Start-WSL {
     [CmdletBinding()]
     [OutputType([void])]
     param(
-        [string]$Distribution = 'Ubuntu',
+        [string]$Distribution = (Get-RevkitWslDistro),
         [switch]$NoFilter
     )
 

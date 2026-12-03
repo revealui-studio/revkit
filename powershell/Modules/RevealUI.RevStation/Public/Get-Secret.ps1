@@ -7,7 +7,7 @@ function Get-Secret {
         [Parameter(Mandatory, Position = 0)]
         [string]$Path,
 
-        [string]$Distribution = 'Ubuntu',
+        [string]$Distribution = (Get-RevkitWslDistro),
 
         [switch]$AsPlainText,
 
