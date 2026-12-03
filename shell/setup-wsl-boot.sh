@@ -167,10 +167,15 @@ echo "=== RevealUI WSL Boot Optimization ==="
 echo "Source: $CONFIG_DIR"
 echo ""
 
-# --- Step 1: Deploy wsl.conf ---
-echo "[1/6] Deploying wsl.conf → /etc/wsl.conf..."
+# --- Step 1: Deploy wsl.conf and systemd-resolved DNS drop-in ---
+echo "[1/6] Deploying wsl.conf -> /etc/wsl.conf..."
 deploy_config "$CONFIG_DIR/wsl.conf" /etc/wsl.conf
-echo "  Copied (boot-critical — not symlinked)"
+echo "  Copied (boot-critical, not symlinked)"
+echo "[1b] Deploying systemd-resolved DNS drop-in..."
+mkdir -p /etc/systemd/resolved.conf.d
+deploy_config "$CONFIG_DIR/resolved.conf.d/10-wsl-dns.conf" /etc/systemd/resolved.conf.d/10-wsl-dns.conf
+echo "  Copied /etc/systemd/resolved.conf.d/10-wsl-dns.conf"
+systemctl try-reload-or-restart systemd-resolved 2>/dev/null || true
 
 # --- Step 2: Mask unnecessary services ---
 echo "[2/6] Masking unnecessary services..."
