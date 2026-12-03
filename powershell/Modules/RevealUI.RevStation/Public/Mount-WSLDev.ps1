@@ -21,6 +21,7 @@ function Mount-WSLDev {
         [string]$TriggerSource = 'manual'
     )
 
+    $WslDistro = Get-RevkitWslDistro
     $logDir = Get-ModuleLogPath
     $logFile = Join-Path $logDir 'mount-sandbox.log'
 
@@ -50,7 +51,7 @@ function Mount-WSLDev {
 
         # Verify from non-elevated session
         Write-DevLog 'Checking mount status...' -Source 'Mount' -LogFile $logFile
-        $status = wsl.exe -d Ubuntu -e bash -c "mountpoint -q /mnt/sandbox && echo 'YOURMOUNT_YES' || echo 'YOURMOUNT_NO'" 2>&1
+        $status = wsl.exe -d $WslDistro -e bash -c "mountpoint -q /mnt/sandbox && echo 'YOURMOUNT_YES' || echo 'YOURMOUNT_NO'" 2>&1
         if ($status -match 'YOURMOUNT_YES') {
             Write-DevLog 'Sandbox drive: MOUNTED' -Source 'Mount' -LogFile $logFile
         } else {
@@ -68,7 +69,7 @@ function Mount-WSLDev {
     }
 
     # --- Check if already mounted ---
-    $mountCheck = (wsl.exe -d Ubuntu -e bash -c "mountpoint -q /mnt/sandbox && echo YOURMOUNT_YES || echo YOURMOUNT_NO" 2>&1) -join ' '
+    $mountCheck = (wsl.exe -d $WslDistro -e bash -c "mountpoint -q /mnt/sandbox && echo YOURMOUNT_YES || echo YOURMOUNT_NO" 2>&1) -join ' '
     if ($mountCheck -match 'YOURMOUNT_YES') {
         Write-DevLog 'Sandbox drive already mounted at /mnt/sandbox' -Source 'Mount' -LogFile $logFile
         return
@@ -81,7 +82,7 @@ function Mount-WSLDev {
         $wslReady = $false
         for ($i = 1; $i -le 6; $i++) {
             Start-Sleep -Seconds 5
-            $check = wsl.exe -d Ubuntu -e echo READY 2>&1
+            $check = wsl.exe -d $WslDistro -e echo READY 2>&1
             if ($check -match 'READY') {
                 $wslReady = $true
                 Write-DevLog "WSL ready after $($i * 5)s" -Source 'Mount' -LogFile $logFile
@@ -157,7 +158,7 @@ function Mount-WSLDev {
     $deviceReady = $false
     for ($i = 1; $i -le 10; $i++) {
         Start-Sleep -Seconds 1
-        $blkCheck = wsl.exe -d Ubuntu -e bash -c "blkid -L Sandbox 2>/dev/null && echo FOUND || echo NOTFOUND" 2>&1
+        $blkCheck = wsl.exe -d $WslDistro -e bash -c "blkid -L Sandbox 2>/dev/null && echo FOUND || echo NOTFOUND" 2>&1
         if ($blkCheck -match 'FOUND') {
             $deviceReady = $true
             Write-DevLog "Block device detected after ${i}s" -Source 'Mount' -LogFile $logFile
@@ -184,7 +185,7 @@ function Mount-WSLDev {
     # First-time marker setup is `sudo mount-sandbox-drive.sh --init` (manual,
     # interactive sudo) and is documented in revkit/docs/tier-capabilities.md.
     Write-DevLog 'Mounting partition inside WSL at /mnt/sandbox...' -Source 'Mount' -LogFile $logFile
-    $wslResult = wsl.exe -d Ubuntu -e sudo /usr/local/bin/mount-sandbox-drive.sh --mount-only 2>&1
+    $wslResult = wsl.exe -d $WslDistro -e sudo /usr/local/bin/mount-sandbox-drive.sh --mount-only 2>&1
 
     if ($LASTEXITCODE -ne 0) {
         Write-DevLog "WSL mount helper failed (exit $LASTEXITCODE): $wslResult" -Level ERROR -Source 'Mount' -LogFile $logFile
@@ -195,7 +196,7 @@ function Mount-WSLDev {
     }
 
     # --- Verify ---
-    $verify = (wsl.exe -d Ubuntu -e bash -c "mountpoint -q /mnt/sandbox && echo SUCCESS || echo FAILED" 2>&1) -join ' '
+    $verify = (wsl.exe -d $WslDistro -e bash -c "mountpoint -q /mnt/sandbox && echo SUCCESS || echo FAILED" 2>&1) -join ' '
     if ($verify -match 'SUCCESS') {
         Write-DevLog 'WSL Sandbox drive mounted successfully at /mnt/sandbox' -Source 'Mount' -LogFile $logFile
     } else {

@@ -5,7 +5,7 @@ function Get-WSLMounts {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [string]$Distribution = 'Ubuntu'
+        [string]$Distribution = (Get-RevkitWslDistro)
     )
 
     Write-Host '=== WSL Mounted Drives ===' -ForegroundColor Cyan

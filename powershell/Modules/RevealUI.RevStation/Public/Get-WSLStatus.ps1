@@ -5,7 +5,7 @@ function Get-WSLStatus {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     param(
-        [string]$Distribution = 'Ubuntu'
+        [string]$Distribution = (Get-RevkitWslDistro)
     )
 
     Write-Host "`n=== WSL Status ===" -ForegroundColor Cyan
