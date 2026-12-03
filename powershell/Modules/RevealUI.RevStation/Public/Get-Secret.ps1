@@ -7,7 +7,7 @@ function Get-Secret {
         [Parameter(Mandatory, Position = 0)]
         [string]$Path,
 
-        [string]$Distribution = (Get-RevkitWslDistro),
+        [string]$Distribution,
 
         [switch]$AsPlainText,
 
@@ -38,6 +38,10 @@ function Get-Secret {
             [System.Exception]::new('Invalid secret path: must be a non-empty, single-line value.'),
             'InvalidPath', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Path)
         $PSCmdlet.ThrowTerminatingError($err)
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Distribution)) {
+        $Distribution = Get-RevkitWslDistro
     }
 
     $root = $env:REVEALUI_ROOT

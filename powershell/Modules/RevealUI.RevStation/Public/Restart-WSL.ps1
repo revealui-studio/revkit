@@ -5,7 +5,7 @@ function Restart-WSL {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     [OutputType([void])]
     param(
-        [string]$Distribution = (Get-RevkitWslDistro)
+        [string]$Distribution
     )
 
     if (-not $PSCmdlet.ShouldProcess('WSL', 'Shutdown and restart')) {
@@ -20,6 +20,10 @@ function Restart-WSL {
 
     Write-Host 'Mounting Sandbox drive...' -ForegroundColor Yellow
     Mount-WSLDev
+
+    if ([string]::IsNullOrWhiteSpace($Distribution)) {
+        $Distribution = Get-RevkitWslDistro
+    }
 
     Write-Host 'Initializing WSL...' -ForegroundColor Green
     wsl.exe -d $Distribution -e true 2>&1 | Out-Null
