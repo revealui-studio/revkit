@@ -323,7 +323,7 @@ scan_text_field() {
   [[ -z "$text" ]] && return 0
   for term in "${PATTERNS[@]}"; do
     regex="$(ere_escape "$term")"
-    hit_line="$(printf '%s\n' "$text" | grep -iE -a -m 1 --color=never -- "$regex" || true)"
+    hit_line="$(grep -iE -a -m 1 --color=never -- "$regex" <<< "$text" || true)"
     if [[ -n "$hit_line" ]]; then
       record_hit "$file_label" "$line_label" "$hit_line"
     fi
