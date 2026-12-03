@@ -121,6 +121,18 @@ else
   fail "revert did not restore generateResolvConf=true and default resolv.conf behavior"
 fi
 
+# bootstrap --revert must hardcode the system path and ignore REV_DNS_DROPIN_DEST.
+if grep -F "revkit_wsl_dns_remove /etc/systemd/resolved.conf.d/10-wsl-dns.conf" "$ROOT/bootstrap.sh" >/dev/null   && grep -F "env -u REV_DNS_DROPIN_DEST" "$ROOT/bootstrap.sh" >/dev/null; then
+  pass "bootstrap --revert hardcodes the system drop-in path and unsets REV_DNS_DROPIN_DEST"
+else
+  fail "bootstrap --revert must hardcode /etc/systemd/resolved.conf.d/10-wsl-dns.conf and ignore REV_DNS_DROPIN_DEST"
+fi
+if grep -E "sudo[[:space:]].*REV_DNS_DROPIN_DEST=" "$ROOT/bootstrap.sh" >/dev/null; then
+  fail "bootstrap --revert must not pass REV_DNS_DROPIN_DEST= into sudo"
+else
+  pass "bootstrap --revert does not pass REV_DNS_DROPIN_DEST to sudo"
+fi
+
 echo "=== $pass passed, $fail failed ==="
 if [ "$fail" -ne 0 ]; then
   exit 1

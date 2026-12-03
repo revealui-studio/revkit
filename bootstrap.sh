@@ -55,16 +55,16 @@ if [ "$REVERT" -eq 1 ]; then
     echo "bootstrap --revert is only implemented on WSL (optional DNS drop-in removal)." >&2
     exit 1
   fi
-  # shellcheck disable=SC1091
-  . "$SCRIPT_DIR/shell/lib/wsl-dns.sh"
+  # Always remove the system path. Ignore REV_DNS_DROPIN_DEST here;
+  # that variable is a test-only override for non-sudo helpers.
+  DNS_DROPIN_SYSTEM="/etc/systemd/resolved.conf.d/10-wsl-dns.conf"
+  DNS_LIB="$SCRIPT_DIR/shell/lib/wsl-dns.sh"
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf '  [dry-run] would remove %s and reload systemd-resolved\n' "$REV_DNS_DROPIN_DEST"
+    printf '  [dry-run] would remove %s and reload systemd-resolved\n' "$DNS_DROPIN_SYSTEM"
     exit 0
   fi
   echo "=== RevKit Bootstrap revert (optional DNS drop-in only) ==="
-  DNS_LIB="$SCRIPT_DIR/shell/lib/wsl-dns.sh"
-  DNS_DEST="$REV_DNS_DROPIN_DEST"
-  sudo env DNS_LIB="$DNS_LIB" REV_DNS_DROPIN_DEST="$DNS_DEST" bash -c '. "$DNS_LIB"; revkit_wsl_dns_remove; revkit_wsl_dns_reload'
+  sudo env -u REV_DNS_DROPIN_DEST bash -c 'set -euo pipefail; . "$1"; revkit_wsl_dns_remove /etc/systemd/resolved.conf.d/10-wsl-dns.conf; revkit_wsl_dns_reload' bash "$DNS_LIB"
   exit $?
 fi
 
