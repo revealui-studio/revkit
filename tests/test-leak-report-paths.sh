@@ -175,7 +175,9 @@ run_scan "$TMP/untrusted-local.txt" env \
   LEAK_SCAN_TREE_UNTRUSTED=1 \
   LEAK_SCAN_ROOT="$TMP/local-tree" \
   bash "$TMP/local-tree/scripts/check-no-private-leaks.sh" "$TMP/local-tree"
-if [[ "$(cat "$TMP/untrusted-local.txt.rc")" == "0" ]]; then
+# The scanner copy in the tree is itself scanned in untrusted mode (its
+# public regexes match themselves), so assert on the probe file only.
+if [[ "$(cat "$TMP/untrusted-local.txt.rc")" != "2" ]] && ! grep -q 'note\.txt' "$TMP/untrusted-local.txt"; then
   pass "untrusted local pattern file is not loaded"
 else
   fail "untrusted local patterns were loaded: $(cat "$TMP/untrusted-local.txt")"

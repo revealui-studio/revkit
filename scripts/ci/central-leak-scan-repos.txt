@@ -1,0 +1,9 @@
+# Repositories the central private leak scan may scan.
+#
+# Format: <kind> <owner/name>
+#   scan    scanned with the real pattern secret (environment none, org secret)
+#   canary  scanned only with the synthetic canary pattern secret
+#
+# A repository is added one at a time, by a reviewed pull request, after
+# its named OK. The receiver keeps the same list.
+canary revealui-studio/leak-scan-canary

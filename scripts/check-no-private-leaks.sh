@@ -260,6 +260,21 @@ EXCLUDE_FILES=(
   '*.ico' '*.woff' '*.woff2' '*.ttf' '*.otf'
 )
 
+# An untrusted tree (LEAK_SCAN_TREE_UNTRUSTED=1) is a snapshot of tracked
+# files, so build and dependency directory names, lockfile names and this
+# script's own name are scanned too: otherwise a pull request could hide a
+# leak by naming a directory dist/ or a file check-no-private-leaks.sh.
+# Only media types that cannot be read as text stay excluded. Archives are
+# not excluded either; the central scan fails a tree that contains one
+# before this script runs.
+if [[ "$scan_tree_untrusted" -eq 1 ]]; then
+  EXCLUDE_DIRS=(.git)
+  EXCLUDE_FILES=(
+    '*.png' '*.jpg' '*.jpeg' '*.gif' '*.webp' '*.pdf'
+    '*.ico' '*.woff' '*.woff2' '*.ttf' '*.otf'
+  )
+fi
+
 # Note: `settings.local.json` and `.leakignore` are intentionally NOT in
 # EXCLUDE_FILES - both were flagged in Codex P2 review on revdev#55:
 #
@@ -325,8 +340,12 @@ if [[ -n "$IGNORE_FILE" && -f "$IGNORE_FILE" ]]; then
   done < "$IGNORE_FILE"
 fi
 
+# The tag "@public" in an allowlist entry matches any committed public
+# pattern tag, never a tag loaded from PRIVATE_LEAK_PATTERNS, so a trusted
+# allowlist can exempt a file from the public patterns without being able
+# to hide a secret-pattern hit. Third argument: 1 for a secret-pattern hit.
 is_ignored() {
-  local rel_path="$1" tag="$2"
+  local rel_path="$1" tag="$2" is_secret="${3:-0}"
   local i glob tagspec t
   for i in "${!IGNORE_GLOBS[@]}"; do
     glob="${IGNORE_GLOBS[$i]}"
@@ -338,6 +357,7 @@ is_ignored() {
       for t in "${tagarr[@]}"; do
         t="${t//[[:space:]]/}"
         [[ "$t" = "$tag" ]] && return 0
+        [[ "$t" = "@public" && "$is_secret" -eq 0 ]] && return 0
       done
     fi
   done
@@ -425,13 +445,12 @@ for entry in "${PATTERNS[@]}"; do
     if [[ -n "${LEAK_SCAN_ROOT:-}" ]]; then
       ignore_path="$display_path"
     fi
-    if is_ignored "$ignore_path" "$tag"; then
-      continue
-    fi
-
     secret_hit=0
     if [[ -n "${SECRET_ENTRIES[$entry]:-}" ]]; then
       secret_hit=1
+    fi
+    if is_ignored "$ignore_path" "$tag" "$secret_hit"; then
+      continue
     fi
 
     if [[ "$LEAK_REPORT" == "paths" ]]; then

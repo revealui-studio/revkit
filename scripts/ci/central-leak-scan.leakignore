@@ -1,0 +1,7 @@
+# Central leak scan: trusted allowlist entries added to every scanned
+# repository's default-branch .leakignore. Same format as .leakignore.
+#
+# The scanner script carries the committed public patterns as regex text,
+# so its own copy matches them. "@public" exempts only committed public
+# pattern tags at this exact path; a private-pattern hit still fails.
+scripts/check-no-private-leaks.sh   @public
