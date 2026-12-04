@@ -11,6 +11,31 @@
 #   bash scripts/check-no-private-leaks.sh                     # scan default (repo root)
 #   bash scripts/check-no-private-leaks.sh <path> [<path>...]  # scan explicit paths
 #   LEAK_JSON=1 bash scripts/check-no-private-leaks.sh         # machine-readable output
+#   LEAK_REPORT=paths bash scripts/check-no-private-leaks.sh   # central-scan log mode
+#
+# LEAK_REPORT=paths: secret-pattern hits print only the file path (no line,
+# no tag, no hash, no matched text). Public-regex hits print path, line and
+# the public tag, still with no matched text. Invalid LEAK_REPORT values
+# exit 2.
+#
+# LEAK_SCAN_TREE_UNTRUSTED=1: do not load .leakignore or
+# .private-leak-patterns.local from the script repo or the scanned tree.
+# Use LEAK_IGNORE_FILE for a trusted allowlist (usually the target repo's
+# default-branch .leakignore). LEAK_SCAN_ROOT, if set, is stripped from
+# printed paths. Git-ignore filtering is disabled (the tree is a snapshot).
+#
+# Path handling: grep output is read NUL-delimited (grep -Z), so a file
+# name containing a colon is attributed to its true path and the allowlist
+# is always keyed on that true path. A scanned path that contains a
+# newline or any other control character is refused in every output mode
+# with a distinct "NO-GO" line and exit 1; only an escaped form of such a
+# name is ever printed. Every attacker-controlled name or line that is
+# printed is escaped (control characters and backslashes are written as
+# \xHH or doubled backslashes, a leading "::" is neutralised) and
+# length-capped, so a name cannot forge a log line or a workflow command.
+#
+# In LEAK_SCAN_TREE_UNTRUSTED=1 mode a grep failure (for example an
+# invalid pattern regex) exits 2 instead of being read as "no hits".
 #
 # Uses POSIX grep -rE so it runs anywhere (CI, pre-push, bare shells).
 # Safe to rerun; read-only.
@@ -31,6 +56,105 @@ for _path in "${SCAN_PATHS[@]}"; do
   fi
 done
 unset _path
+
+LEAK_REPORT="${LEAK_REPORT:-}"
+case "$LEAK_REPORT" in
+  ''|paths) ;;
+  *)
+    echo "[leak-check] error: LEAK_REPORT must be empty or paths." >&2
+    exit 2
+    ;;
+esac
+
+scan_tree_untrusted=0
+case "${LEAK_SCAN_TREE_UNTRUSTED:-}" in
+  1|true|TRUE|yes|YES) scan_tree_untrusted=1 ;;
+esac
+
+# --- Output hygiene helpers ---
+#
+# leak_sanitize <max-len> <string>: sets SAFE_OUT to a log-safe form of an
+# attacker-controlled string. Printable ASCII is kept. Control characters,
+# DEL and bytes above 0x7e become \xHH, a backslash becomes two backslashes,
+# text over max-len is cut and gets "...", and a leading "::" becomes
+# \:\: so the result can never start a workflow command.
+leak_sanitize() {
+  local LC_ALL=C
+  local max="$1" s="$2" out="" ch code esc i trunc=""
+  if (( ${#s} > max )); then
+    s="${s:0:max}"
+    trunc="..."
+  fi
+  if [[ "$s" =~ [^\ -~] || "$s" == *"\\"* ]]; then
+    for (( i = 0; i < ${#s}; i++ )); do
+      ch="${s:i:1}"
+      if [[ "$ch" == "\\" ]]; then
+        out+="\\\\"
+      elif [[ "$ch" =~ [\ -~] ]]; then
+        out+="$ch"
+      else
+        printf -v code '%d' "'$ch"
+        code=$(( code & 255 ))
+        printf -v esc '\\x%02x' "$code"
+        out+="$esc"
+      fi
+    done
+  else
+    out="$s"
+  fi
+  if [[ "$out" == "::"* ]]; then
+    out="\\:\\:${out:2}"
+  fi
+  SAFE_OUT="${out}${trunc}"
+}
+
+# json_escape_plain <string>: sets JSON_OUT for a string that is already
+# printable ASCII (the output of leak_sanitize).
+json_escape_plain() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  JSON_OUT="$s"
+}
+
+# Refuse any scanned path that contains a control character (a newline
+# included). The names are never printed raw.
+leak_refuse_control_paths() {
+  local LC_ALL=C
+  local p rel d
+  local -a name_args=() bad=()
+  for d in "${EXCLUDE_DIRS[@]}"; do
+    [[ ${#name_args[@]} -gt 0 ]] && name_args+=( -o )
+    name_args+=( -name "$d" )
+  done
+  while IFS= read -r -d '' p; do
+    if [[ "$p" =~ [[:cntrl:]] ]]; then
+      bad+=("$p")
+    fi
+  done < <(find "${SCAN_PATHS[@]}" -type d \( "${name_args[@]}" \) -prune -o -print0 2>/dev/null)
+  if [[ ${#bad[@]} -eq 0 ]]; then
+    return 0
+  fi
+  local shown=0 json_items=""
+  for p in "${bad[@]}"; do
+    rel="$p"
+    if [[ -n "${LEAK_SCAN_ROOT:-}" ]]; then
+      rel="${p#"${LEAK_SCAN_ROOT%/}"/}"
+    fi
+    if (( shown < 20 )); then
+      leak_sanitize 200 "$rel"
+      echo "[leak-check] NO-GO - scanned path contains a control character, scan refused: $SAFE_OUT" >&2
+      json_escape_plain "$SAFE_OUT"
+      json_items+="${json_items:+,}\"$JSON_OUT\""
+    fi
+    shown=$((shown + 1))
+  done
+  echo "[leak-check] NO-GO - ${#bad[@]} path(s) with control characters. Rename them before scanning." >&2
+  if [[ -n "${LEAK_JSON:-}" ]]; then
+    printf '{"no_go":[%s],"no_go_count":%d}\n' "$json_items" "${#bad[@]}"
+  fi
+  exit 1
+}
 
 # --- Patterns that must never appear in public content ---
 #
@@ -95,11 +219,13 @@ load_private_leak_patterns() {
         ;;
     esac
     PATTERNS+=("$line")
+    SECRET_ENTRIES["$line"]=1
     extra_count=$((extra_count + 1))
   done
 }
 
 extra_count=0
+declare -A SECRET_ENTRIES=()
 if [[ -n "${PRIVATE_LEAK_PATTERNS:-}" ]]; then
   load_private_leak_patterns <<< "${PRIVATE_LEAK_PATTERNS}"
 fi
@@ -110,7 +236,7 @@ if [[ -n "${PRIVATE_LEAK_PATTERNS_FILE:-}" ]]; then
   fi
   load_private_leak_patterns < "${PRIVATE_LEAK_PATTERNS_FILE}"
 fi
-if [[ -f "$REPO_ROOT/.private-leak-patterns.local" ]]; then
+if [[ "$scan_tree_untrusted" -eq 0 && -f "$REPO_ROOT/.private-leak-patterns.local" ]]; then
   load_private_leak_patterns < "$REPO_ROOT/.private-leak-patterns.local"
 fi
 
@@ -170,10 +296,20 @@ done
 #
 # The allowlist is keyed by (relative-path, tag). A violation is suppressed
 # only if BOTH the path matches the glob AND the emitted tag is listed.
-IGNORE_FILE="$REPO_ROOT/.leakignore"
+if [[ -n "${LEAK_IGNORE_FILE:-}" ]]; then
+  IGNORE_FILE="$LEAK_IGNORE_FILE"
+  if [[ ! -f "$IGNORE_FILE" ]]; then
+    echo "[leak-check] error: LEAK_IGNORE_FILE not found." >&2
+    exit 2
+  fi
+elif [[ "$scan_tree_untrusted" -eq 1 ]]; then
+  IGNORE_FILE=""
+else
+  IGNORE_FILE="$REPO_ROOT/.leakignore"
+fi
 declare -a IGNORE_GLOBS=()
 declare -a IGNORE_TAGS=()
-if [[ -f "$IGNORE_FILE" ]]; then
+if [[ -n "$IGNORE_FILE" && -f "$IGNORE_FILE" ]]; then
   while IFS= read -r raw; do
     # Strip comments and whitespace.
     line="${raw%%#*}"
@@ -213,7 +349,7 @@ is_ignored() {
 # file is public even if a later gitignore rule would match it. When git
 # is missing or this directory is not a work tree, scan everything.
 git_filter_ready=0
-if command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+if [[ "$scan_tree_untrusted" -eq 0 ]] && command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git_filter_ready=1
 fi
 
@@ -227,8 +363,19 @@ skip_untracked_ignored() {
   return 0
 }
 
+leak_refuse_control_paths
+
+grep_out="$(mktemp "${TMPDIR:-/tmp}/leak-grep.XXXXXX")" || {
+  echo "[leak-check] error: cannot create a temporary file" >&2
+  exit 2
+}
+trap 'rm -f "$grep_out"' EXIT
+
 violations=0
 json_entries=()
+declare -A SECRET_PATHS_SEEN=()
+secret_path_list=()
+public_hit_count=0
 
 for entry in "${PATTERNS[@]}"; do
   # Parse tag|regex|reason. The regex field may itself contain `|`
@@ -240,11 +387,16 @@ for entry in "${PATTERNS[@]}"; do
   regex="${entry#*|}"
   regex="${regex%|*}"
 
-  # grep -rEIn: recursive, extended-regex, skip binary, show line numbers.
-  while IFS= read -r hit; do
-    [[ -z "$hit" ]] && continue
-    file="${hit%%:*}"
-    rest_="${hit#*:}"
+  # grep -rEInHZ: recursive, extended-regex, skip binary, show line numbers,
+  # print the file name, NUL after it. Each record is "<file>\0<line>:<content>\n",
+  # so a colon or any other byte in a file name cannot shift the fields.
+  grep -rEInHZ "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" >"$grep_out" 2>/dev/null
+  grep_rc=$?
+  if (( grep_rc > 1 )) && [[ "$scan_tree_untrusted" -eq 1 ]]; then
+    echo "[leak-check] error: pattern scan failed (grep exit $grep_rc); refusing to report a clean result." >&2
+    exit 2
+  fi
+  while IFS= read -r -d '' file && IFS= read -r rest_; do
     line="${rest_%%:*}"
     content="${rest_#*:}"
 
@@ -256,42 +408,129 @@ for entry in "${PATTERNS[@]}"; do
     # like `frontend/src/foo.ts` failed to match `./frontend/src/foo.ts`.
     rel_path="${file#$REPO_ROOT/}"
     rel_path="${rel_path#./}"
+    display_path="$rel_path"
+    if [[ -n "${LEAK_SCAN_ROOT:-}" ]]; then
+      _scan_root="${LEAK_SCAN_ROOT%/}"
+      display_path="${file#$_scan_root/}"
+      display_path="${display_path#./}"
+      unset _scan_root
+    fi
     if skip_untracked_ignored "$rel_path"; then
       continue
     fi
-    if is_ignored "$rel_path" "$tag"; then
+    # Allowlist matching uses the path relative to the scanned tree when
+    # LEAK_SCAN_ROOT is set, so a trusted default-branch .leakignore can
+    # name files the way they appear in that repo.
+    ignore_path="$rel_path"
+    if [[ -n "${LEAK_SCAN_ROOT:-}" ]]; then
+      ignore_path="$display_path"
+    fi
+    if is_ignored "$ignore_path" "$tag"; then
       continue
     fi
 
-    if [[ -n "${LEAK_JSON:-}" ]]; then
+    secret_hit=0
+    if [[ -n "${SECRET_ENTRIES[$entry]:-}" ]]; then
+      secret_hit=1
+    fi
+
+    if [[ "$LEAK_REPORT" == "paths" ]]; then
+      if [[ "$secret_hit" -eq 1 ]]; then
+        if [[ -z "${SECRET_PATHS_SEEN[$display_path]:-}" ]]; then
+          SECRET_PATHS_SEEN["$display_path"]=1
+          secret_path_list+=("$display_path")
+          if [[ -z "${LEAK_JSON:-}" ]]; then
+            leak_sanitize 200 "$display_path"
+            printf '[LEAK] %s\n' "$SAFE_OUT"
+          fi
+        fi
+      else
+        public_hit_count=$((public_hit_count + 1))
+        if [[ -z "${LEAK_JSON:-}" ]]; then
+          leak_sanitize 200 "$display_path"
+          printf '[LEAK:%s] %s:%s\n' "$tag" "$SAFE_OUT" "$line"
+        else
+          if command -v jq >/dev/null 2>&1; then
+            json_entries+=("$(jq -cn --arg tag "$tag" --arg file "$display_path" --arg line "$line" \
+              '{tag:$tag, file:$file, line:($line|tonumber)}')")
+          else
+            json_escape_plain "$tag"
+            safe_tag="$JSON_OUT"
+            leak_sanitize 400 "$display_path"
+            json_escape_plain "$SAFE_OUT"
+            safe_file="$JSON_OUT"
+            json_entries+=("{\"tag\":\"$safe_tag\",\"file\":\"$safe_file\",\"line\":$line}")
+          fi
+        fi
+      fi
+    elif [[ -n "${LEAK_JSON:-}" ]]; then
       if command -v jq >/dev/null 2>&1; then
         json_entries+=("$(jq -cn --arg tag "$tag" --arg file "$file" --arg line "$line" --arg reason "$reason" --arg content "$content" \
           '{tag:$tag, file:$file, line:($line|tonumber), reason:$reason, content:$content}')")
       else
-        # Escape backslashes first, then double quotes, then control chars
-        safe_content="${content//\\/\\\\}"
-        safe_content="${safe_content//\"/\\\"}"
-        safe_content="${safe_content//$'\n'/\\n}"
-        safe_content="${safe_content//$'\t'/\\t}"
-        safe_reason="${reason//\\/\\\\}"
-        safe_reason="${safe_reason//\"/\\\"}"
-        json_entries+=("{\"tag\":\"$tag\",\"file\":\"$file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
+        # Escape control characters and backslashes, then JSON-quote
+        leak_sanitize 500 "$content"
+        json_escape_plain "$SAFE_OUT"
+        safe_content="$JSON_OUT"
+        json_escape_plain "$reason"
+        safe_reason="$JSON_OUT"
+        json_escape_plain "$tag"
+        safe_tag="$JSON_OUT"
+        leak_sanitize 400 "$file"
+        json_escape_plain "$SAFE_OUT"
+        safe_file="$JSON_OUT"
+        json_entries+=("{\"tag\":\"$safe_tag\",\"file\":\"$safe_file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
       fi
     else
-      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
+      leak_sanitize 200 "$file"
+      safe_file_out="$SAFE_OUT"
+      leak_sanitize 500 "$content"
+      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$safe_file_out" "$line" "$reason" "$SAFE_OUT"
     fi
     violations=$((violations+1))
-  done < <(grep -rEIn "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" 2>/dev/null || true)
+  done <"$grep_out"
 done
 
-if [[ -n "${LEAK_JSON:-}" ]]; then
+if [[ "$LEAK_REPORT" == "paths" && -n "${LEAK_JSON:-}" ]]; then
+  secret_json=""
+  if [[ ${#secret_path_list[@]} -gt 0 ]]; then
+    if command -v jq >/dev/null 2>&1; then
+      secret_json="$(printf '%s\n' "${secret_path_list[@]}" | jq -R . | jq -s -c .)"
+    else
+      parts=()
+      for sp in "${secret_path_list[@]}"; do
+        safe_sp="${sp//\\/\\\\}"
+        safe_sp="${safe_sp//\"/\\\"}"
+        parts+=("\"$safe_sp\"")
+      done
+      secret_json="[${parts[*]}]"
+      secret_json="${secret_json// /, }"
+    fi
+  else
+    secret_json="[]"
+  fi
+  printf '{"violations":%d,"secret_paths":%s,"public_hits":[%s]}\n' \
+    "$violations" "$secret_json" "$(IFS=,; echo "${json_entries[*]:-}")"
+elif [[ -n "${LEAK_JSON:-}" ]]; then
   printf '{"violations":%d,"entries":[%s]}\n' "$violations" "$(IFS=,; echo "${json_entries[*]:-}")"
 fi
 
 if (( violations > 0 )); then
-  [[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] FAIL - $violations violation(s). Fix before publishing." >&2
+  if [[ -z "${LEAK_JSON:-}" ]]; then
+    if [[ "$LEAK_REPORT" == "paths" ]]; then
+      echo "[leak-check] FAIL - ${#secret_path_list[@]} secret path(s), $public_hit_count public hit(s). Fix before publishing." >&2
+    else
+      echo "[leak-check] FAIL - $violations violation(s). Fix before publishing." >&2
+    fi
+  fi
   exit 1
 fi
 
-[[ -z "${LEAK_JSON:-}" ]] && echo "[leak-check] OK - no private paths detected across: ${SCAN_PATHS[*]}"
+if [[ -z "${LEAK_JSON:-}" ]]; then
+  if [[ "$LEAK_REPORT" == "paths" ]]; then
+    echo "[leak-check] OK - no private paths detected"
+  else
+    echo "[leak-check] OK - no private paths detected across: ${SCAN_PATHS[*]}"
+  fi
+fi
 exit 0
