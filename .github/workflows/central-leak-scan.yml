@@ -1,0 +1,405 @@
+name: Central private leak scan
+
+# Scans one pull request head in an allowlisted repository for private
+# leaks and posts the "Central private leak scan" check run through the
+# publisher App. Design: central leak scan design of Dec 3, 2026.
+#
+# Triggers: workflow_dispatch (from the webhook receiver, the daily
+# reconcile, or a maintainer) and a daily schedule that only reconciles.
+# There is no pull request trigger of any kind and no frequent poller.
+#
+# Safety rules:
+# - Every input is untrusted data. It reaches shell only through env and
+#   is validated by scripts/ci/central-leak-scan.sh (allowlisted repo,
+#   digits-only PR number, 40-hex sha). The head sha is re-read from the
+#   API; a dispatched sha is only a hint.
+# - The scanner and every helper run from this workflow's own checkout of
+#   the trusted test branch. The pull request tree is downloaded as a
+#   tarball, extracted with scripts/ci/safe-extract-tarball.sh, and only
+#   read. Nothing from it is executed.
+# - The allowlist is the target repository's default-branch .leakignore,
+#   never the pull request's copy.
+# - Secrets are split by job. Only the scan step sees a pattern secret:
+#   PRIVATE_LEAK_PATTERNS in the scan job, or PRIVATE_LEAK_PATTERNS_CANARY
+#   in the scan-canary job (environment leak-scan-canary). Never both.
+#   Only the open-check and close-check jobs use the leak-scan-publisher
+#   environment, to mint a checks-write token for the one target repo.
+#   No job holds a pattern secret and a write token together.
+# - Private-pattern findings are reported as file paths only: no line, no
+#   tag, no hash, no matched text. Output is checked before it is printed
+#   or posted. Never add shell tracing to any step.
+# - dry_run (the default) creates no check run and prints only counts
+#   and paths.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Repository to scan (owner/name, must be on the allowlist)
+        type: string
+        required: false
+        default: ""
+      pr_number:
+        description: Pull request number
+        type: string
+        required: false
+        default: ""
+      head_sha:
+        description: Expected head sha (hint only; the API head is scanned)
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: Scan and print counts and paths only; post no check run
+        type: boolean
+        default: true
+      canary:
+        description: Canary run (canary repo and synthetic patterns only)
+        type: boolean
+        default: false
+      reconcile:
+        description: Start scans for open pull requests that have no check
+        type: boolean
+        default: false
+  schedule:
+    # Daily reconcile only, 09:17 UTC.
+    - cron: "17 9 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    central-leak-scan-${{ (github.event_name == 'schedule' || inputs.reconcile) && 'reconcile'
+    || format('{0}-{1}-{2}', inputs.repo, inputs.pr_number, inputs.dry_run && 'dry' || 'live') }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.reconcile }}
+
+env:
+  # Publisher App id (an identifier, not a secret). The environment
+  # variable must match it, so a changed variable fails closed.
+  PUBLISHER_APP_ID: "6047486"
+  HOST_REPO: revealui-studio/revkit
+  TRUSTED_REF: refs/heads/test
+  ALLOWLIST: scripts/ci/central-leak-scan-repos.txt
+
+jobs:
+  resolve:
+    name: Resolve pull request
+    if: github.event_name == 'workflow_dispatch' && !inputs.reconcile
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      repo: ${{ steps.validate.outputs.repo }}
+      owner: ${{ steps.validate.outputs.owner }}
+      name: ${{ steps.validate.outputs.name }}
+      pr: ${{ steps.validate.outputs.pr }}
+      head_sha: ${{ steps.decide.outputs.head_sha }}
+      default_branch: ${{ steps.decide.outputs.default_branch }}
+      action: ${{ steps.final.outputs.action }}
+    steps:
+      - name: Refuse any ref but the trusted branch
+        if: github.ref != 'refs/heads/test'
+        run: |
+          echo "This workflow runs only from the test branch." >&2
+          exit 2
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate inputs
+        id: validate
+        env:
+          IN_REPO: ${{ inputs.repo }}
+          IN_PR: ${{ inputs.pr_number }}
+          IN_SHA: ${{ inputs.head_sha }}
+          IN_CANARY: ${{ inputs.canary }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh validate --repo "$IN_REPO" --pr "$IN_PR" \
+            --sha "$IN_SHA" --canary "$IN_CANARY" --allowlist "$ALLOWLIST" >>"$GITHUB_OUTPUT"
+
+      - name: Read the pull request from the API
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.validate.outputs.repo }}
+          PR: ${{ steps.validate.outputs.pr }}
+          IN_SHA: ${{ inputs.head_sha }}
+        run: |
+          work="$RUNNER_TEMP/cls-resolve"
+          mkdir -p "$work"
+          bash scripts/ci/central-leak-scan.sh api-get "/repos/${REPO}/pulls/${PR}" "$work/pr.json"
+          bash scripts/ci/central-leak-scan.sh api-get "/repos/${REPO}" "$work/repo.json"
+          bash scripts/ci/central-leak-scan.sh pr-decide --pr-json "$work/pr.json" --repo "$REPO" \
+            --pr "$PR" --sha "$IN_SHA" >"$work/decision"
+          cat "$work/decision" >>"$GITHUB_OUTPUT"
+          branch=$(bash scripts/ci/central-leak-scan.sh default-branch --repo-json "$work/repo.json")
+          echo "default_branch=$branch" >>"$GITHUB_OUTPUT"
+          grep -E '^(action|reason|input_sha)=' "$work/decision"
+
+      - name: List recent scans of this repository
+        if: steps.decide.outputs.action == 'scan'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.validate.outputs.repo }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh list-rate-caches --host-repo "$HOST_REPO" --repo "$REPO" \
+            --ref "$TRUSTED_REF" --out "$RUNNER_TEMP/cls-resolve/caches.json"
+
+      - name: Apply the rate limit
+        id: rate
+        if: steps.decide.outputs.action == 'scan'
+        env:
+          REPO: ${{ steps.validate.outputs.repo }}
+          PR: ${{ steps.validate.outputs.pr }}
+          SHA: ${{ steps.decide.outputs.head_sha }}
+        run: |
+          work="$RUNNER_TEMP/cls-resolve"
+          bash scripts/ci/central-leak-scan.sh rate-decide --caches-json "$work/caches.json" --repo "$REPO" \
+            --pr "$PR" --sha "$SHA" --ref "$TRUSTED_REF" --state-dir "$work/rate-state" >"$work/rate"
+          cat "$work/rate"
+          grep '^decision=' "$work/rate" >>"$GITHUB_OUTPUT"
+          key=$(bash scripts/ci/central-leak-scan.sh rate-key --repo "$REPO" --pr "$PR" --sha "$SHA" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT")
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/cls-rate"
+          echo "admitted" >"$RUNNER_TEMP/cls-rate/entry"
+
+      - name: Record this admission
+        if: steps.rate.outputs.decision == 'admit'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cls-rate/entry
+          key: ${{ steps.rate.outputs.key }}
+
+      - name: Final decision
+        id: final
+        env:
+          ACTION: ${{ steps.decide.outputs.action }}
+          RATE: ${{ steps.rate.outputs.decision }}
+        run: |
+          case "$ACTION:$RATE" in
+            scan:admit|scan:repeat) action=scan ;;
+            scan:deny) action=ratelimited ;;
+            scan:deny-repo) action=ratelimited-repo ;;
+            hold:|toolarge:|skip:) action=$ACTION ;;
+            *) echo "unexpected decision" >&2; exit 2 ;;
+          esac
+          echo "action=$action" >>"$GITHUB_OUTPUT"
+          echo "decision: $action"
+
+  scan:
+    name: Scan (private patterns)
+    needs: resolve
+    if: needs.resolve.outputs.action == 'scan' && !inputs.canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      conclusion: ${{ steps.report.outputs.conclusion }}
+      title: ${{ steps.report.outputs.title }}
+      summary_b64: ${{ steps.report.outputs.summary_b64 }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pull request tree (no secrets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ needs.resolve.outputs.repo }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+          BRANCH: ${{ needs.resolve.outputs.default_branch }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh fetch-tree --repo "$REPO" --sha "$SHA" \
+            --default-branch "$BRANCH" --work "$RUNNER_TEMP/cls"
+
+      - name: Scan with the private patterns
+        env:
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
+        run: bash scripts/ci/central-leak-scan.sh scan-tree --work "$RUNNER_TEMP/cls"
+
+      - name: Summarize and check the output (no secrets)
+        id: report
+        if: always()
+        env:
+          REPO: ${{ needs.resolve.outputs.repo }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh report --work "$RUNNER_TEMP/cls" --repo "$REPO" \
+            --pr "$PR" --sha "$SHA" --out "$GITHUB_OUTPUT"
+
+  scan-canary:
+    name: Scan (synthetic canary patterns)
+    needs: resolve
+    if: needs.resolve.outputs.action == 'scan' && inputs.canary
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: leak-scan-canary
+    permissions:
+      contents: read
+    outputs:
+      conclusion: ${{ steps.report.outputs.conclusion }}
+      title: ${{ steps.report.outputs.title }}
+      summary_b64: ${{ steps.report.outputs.summary_b64 }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pull request tree (no secrets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ needs.resolve.outputs.repo }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+          BRANCH: ${{ needs.resolve.outputs.default_branch }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh fetch-tree --repo "$REPO" --sha "$SHA" \
+            --default-branch "$BRANCH" --work "$RUNNER_TEMP/cls"
+
+      - name: Scan with the synthetic canary patterns
+        env:
+          PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS_CANARY }}
+        run: bash scripts/ci/central-leak-scan.sh scan-tree --work "$RUNNER_TEMP/cls"
+
+      - name: Summarize and check the output (no secrets)
+        id: report
+        if: always()
+        env:
+          REPO: ${{ needs.resolve.outputs.repo }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh report --work "$RUNNER_TEMP/cls" --repo "$REPO" \
+            --pr "$PR" --sha "$SHA" --out "$GITHUB_OUTPUT"
+
+  open-check:
+    name: Open check run
+    needs: resolve
+    if: >-
+      !inputs.dry_run && contains(fromJSON('["scan","hold","toolarge","ratelimited","ratelimited-repo"]'),
+      needs.resolve.outputs.action)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: leak-scan-publisher
+    permissions:
+      contents: read
+    outputs:
+      check_run_id: ${{ steps.open.outputs.check_run_id }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Confirm the publisher App id
+        env:
+          APP_ID: ${{ vars.LEAK_SCAN_PUBLISHER_APP_ID }}
+        run: |
+          if [[ "$APP_ID" != "$PUBLISHER_APP_ID" ]]; then
+            echo "LEAK_SCAN_PUBLISHER_APP_ID does not match the pinned publisher App id." >&2
+            exit 2
+          fi
+
+      - name: Mint a checks-write token for the target repository
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.LEAK_SCAN_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.LEAK_SCAN_PUBLISHER_PRIVATE_KEY }}
+          owner: ${{ needs.resolve.outputs.owner }}
+          repositories: ${{ needs.resolve.outputs.name }}
+          permission-checks: write
+
+      - name: Open or post the check run
+        id: open
+        env:
+          CHECKS_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ needs.resolve.outputs.repo }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+          ACTION: ${{ needs.resolve.outputs.action }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh open --repo "$REPO" --pr "$PR" --sha "$SHA" \
+            --action "$ACTION" --out "$GITHUB_OUTPUT"
+
+  close-check:
+    name: Close check run
+    needs: [resolve, open-check, scan, scan-canary]
+    if: >-
+      always() && !inputs.dry_run && needs.resolve.outputs.action == 'scan'
+      && needs.open-check.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: leak-scan-publisher
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Confirm the publisher App id
+        env:
+          APP_ID: ${{ vars.LEAK_SCAN_PUBLISHER_APP_ID }}
+        run: |
+          if [[ "$APP_ID" != "$PUBLISHER_APP_ID" ]]; then
+            echo "LEAK_SCAN_PUBLISHER_APP_ID does not match the pinned publisher App id." >&2
+            exit 2
+          fi
+
+      - name: Mint a checks-write token for the target repository
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.LEAK_SCAN_PUBLISHER_APP_ID }}
+          private-key: ${{ secrets.LEAK_SCAN_PUBLISHER_PRIVATE_KEY }}
+          owner: ${{ needs.resolve.outputs.owner }}
+          repositories: ${{ needs.resolve.outputs.name }}
+          permission-checks: write
+
+      - name: Close the check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ needs.resolve.outputs.repo }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.head_sha }}
+          CHECK_ID: ${{ needs.open-check.outputs.check_run_id }}
+          SCAN_RESULT: ${{ inputs.canary && needs.scan-canary.result || needs.scan.result }}
+          CONCLUSION: ${{ inputs.canary && needs.scan-canary.outputs.conclusion || needs.scan.outputs.conclusion }}
+          TITLE: ${{ inputs.canary && needs.scan-canary.outputs.title || needs.scan.outputs.title }}
+          SUMMARY_B64: ${{ inputs.canary && needs.scan-canary.outputs.summary_b64 || needs.scan.outputs.summary_b64 }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh close --repo "$REPO" --pr "$PR" --sha "$SHA" --id "$CHECK_ID" \
+            --scan-result "$SCAN_RESULT" --conclusion "$CONCLUSION" --title "$TITLE" --summary-b64 "$SUMMARY_B64"
+
+  reconcile:
+    name: Daily reconcile
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.reconcile)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Refuse any ref but the trusted branch
+        if: github.ref != 'refs/heads/test'
+        run: |
+          echo "This workflow runs only from the test branch." >&2
+          exit 2
+
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Start scans for heads with no check run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/ci/central-leak-scan.sh reconcile --allowlist "$ALLOWLIST" --host-repo "$HOST_REPO" \
+            --app-id "$PUBLISHER_APP_ID" --workflow central-leak-scan.yml --ref test --max-dispatch 30
