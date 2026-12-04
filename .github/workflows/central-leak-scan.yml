@@ -29,7 +29,8 @@ name: Central private leak scan
 #   tag, no hash, no matched text. Output is checked before it is printed
 #   or posted. Never add shell tracing to any step.
 # - dry_run (the default) creates no check run and prints only counts
-#   and paths.
+#   and paths. The daily reconcile also dispatches dry runs, unless the
+#   repository variable LEAK_SCAN_LIVE is exactly true.
 
 on:
   workflow_dispatch:
@@ -400,6 +401,7 @@ jobs:
       - name: Start scans for heads with no check run
         env:
           GH_TOKEN: ${{ github.token }}
+          LEAK_SCAN_LIVE: ${{ vars.LEAK_SCAN_LIVE }}
         run: |
           bash scripts/ci/central-leak-scan.sh reconcile --allowlist "$ALLOWLIST" --host-repo "$HOST_REPO" \
             --app-id "$PUBLISHER_APP_ID" --workflow central-leak-scan.yml --ref test --max-dispatch 30

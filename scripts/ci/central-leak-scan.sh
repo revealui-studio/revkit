@@ -27,6 +27,7 @@
 #         --title T --summary-b64 B          (tokens: GH_TOKEN, CHECKS_TOKEN)
 #   reconcile --allowlist F --host-repo R --app-id N --workflow FILE --ref B
 #             [--max-dispatch N]              (token: GH_TOKEN, actions write)
+#             Dispatches dry_run unless LEAK_SCAN_LIVE is exactly "true".
 #
 # Never run with shell tracing: it would print tokens and scan data.
 
@@ -709,6 +710,15 @@ cmd_reconcile() {
   [[ "$workflow" =~ ^[A-Za-z0-9._-]+\.ya?ml$ ]] || die "bad workflow file name"
   [[ "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || die "bad ref"
   [[ "$max" =~ ^[0-9]+$ ]] || die "bad max"
+  local dry_input mode
+  if [[ "${LEAK_SCAN_LIVE:-}" == "true" ]]; then
+    dry_input=false
+    mode=live
+  else
+    dry_input=true
+    mode=dry-run
+  fi
+  echo "[central-leak-scan] reconcile mode: ${mode}"
   local work line kind repo page n sha count=0 dispatched=0 name_q code
   work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/cls-reconcile.XXXXXX")
   name_q=$(jq -rn --arg v "$CHECK_NAME" '$v|@uri')
@@ -734,9 +744,9 @@ cmd_reconcile() {
           echo "[central-leak-scan] reconcile: dispatch cap ${max} reached"
           break 3
         fi
-        jq -n --arg ref "$ref" --arg repo "$repo" --arg pr "$n" --arg sha "$sha" \
+        jq -n --arg ref "$ref" --arg repo "$repo" --arg pr "$n" --arg sha "$sha" --arg dry "$dry_input" \
           '{ref: $ref, inputs: {repo: $repo, pr_number: $pr, head_sha: $sha,
-            dry_run: "false", canary: "false", reconcile: "false"}}' >"$work/dispatch.json"
+            dry_run: $dry, canary: "false", reconcile: "false"}}' >"$work/dispatch.json"
         code=$(curl_api POST "$API_URL/repos/${host}/actions/workflows/${workflow}/dispatches" \
           "$work/dispatch.out" GH_TOKEN "$work/dispatch.json") || die "dispatch failed"
         [[ "$code" == 204 || "$code" == 200 ]] || die "dispatch returned HTTP $code"

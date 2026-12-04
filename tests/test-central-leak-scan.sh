@@ -487,20 +487,49 @@ route GET "/repos/example-org/app/pulls?state=open" 200 "$FAKE_DIR/pulls.json"
 route GET "/commits/$SHA_A/check-runs" 200 "$FAKE_DIR/has.json"
 route GET "/commits/$SHA_B/check-runs" 200 "$FAKE_DIR/none.json"
 route POST "/actions/workflows/central-leak-scan.yml/dispatches" 204 -
-with_fake bash "$CLS" reconcile --allowlist "$AL" --host-repo revealui-studio/revkit --app-id 6047486 \
+with_fake env -u LEAK_SCAN_LIVE bash "$CLS" reconcile --allowlist "$AL" --host-repo revealui-studio/revkit --app-id 6047486 \
   --workflow central-leak-scan.yml --ref test >"$TMP/rec.out" 2>&1
 body=$(grep '^BODY' "$FAKE_LOG" | tail -1 | cut -d' ' -f2)
 if [[ "$(grep -c '^POST' "$FAKE_LOG")" == 1 && "$(jq -r '.inputs.pr_number' "$body")" == 2 ]] \
-  && [[ "$(jq -r '.inputs.dry_run' "$body")" == false && "$(jq -r '.ref' "$body")" == test ]] \
-  && grep -q 'app_id=6047486' "$FAKE_LOG"; then
+  && [[ "$(jq -r '.inputs.dry_run' "$body")" == true && "$(jq -r '.ref' "$body")" == test ]] \
+  && grep -q 'app_id=6047486' "$FAKE_LOG" && grep -q 'reconcile mode: dry-run' "$TMP/rec.out"; then
   pass "reconcile dispatches only heads with no publisher check"
 else
   fail "reconcile: $(cat "$TMP/rec.out") $(cat "$FAKE_LOG")"
 fi
 new_fake reconcile2
-with_fake bash "$CLS" reconcile --allowlist "$ROOT/scripts/ci/central-leak-scan-repos.txt" --host-repo revealui-studio/revkit \
+with_fake env -u LEAK_SCAN_LIVE bash "$CLS" reconcile --allowlist "$ROOT/scripts/ci/central-leak-scan-repos.txt" --host-repo revealui-studio/revkit \
   --app-id 6047486 --workflow central-leak-scan.yml --ref test >/dev/null 2>&1
 [[ ! -s "$FAKE_LOG" ]] && pass "reconcile never scans the canary with real patterns" || fail "reconcile canary"
+
+# Fail closed: only the exact string "true" starts a live dispatch.
+reconcile_live_case() {
+  local tag=$1 expected_dry=$2 expected_mode=$3
+  shift 3
+  new_fake "rec-live-$tag"
+  jq -n --arg a "$SHA_A" --arg b "$SHA_B" '[{number: 1, head: {sha: $a}}, {number: 2, head: {sha: $b}}]' >"$FAKE_DIR/pulls.json"
+  echo '{"total_count": 1}' >"$FAKE_DIR/has.json"
+  echo '{"total_count": 0}' >"$FAKE_DIR/none.json"
+  route GET "/repos/example-org/app/pulls?state=open" 200 "$FAKE_DIR/pulls.json"
+  route GET "/commits/$SHA_A/check-runs" 200 "$FAKE_DIR/has.json"
+  route GET "/commits/$SHA_B/check-runs" 200 "$FAKE_DIR/none.json"
+  route POST "/actions/workflows/central-leak-scan.yml/dispatches" 204 -
+  with_fake env "$@" bash "$CLS" reconcile --allowlist "$AL" --host-repo revealui-studio/revkit --app-id 6047486 \
+    --workflow central-leak-scan.yml --ref test >"$TMP/rec-live-$tag.out" 2>&1
+  body=$(grep '^BODY' "$FAKE_LOG" | tail -1 | cut -d' ' -f2)
+  if [[ "$(jq -r '.inputs.dry_run' "$body")" == "$expected_dry" ]] \
+    && grep -q "reconcile mode: ${expected_mode}" "$TMP/rec-live-$tag.out"; then
+    pass "reconcile LEAK_SCAN_LIVE=$tag dispatches dry_run ${expected_dry}"
+  else
+    fail "reconcile LEAK_SCAN_LIVE=$tag: out=$(cat "$TMP/rec-live-$tag.out") body=$(cat "$body")"
+  fi
+}
+reconcile_live_case unset true dry-run -u LEAK_SCAN_LIVE
+reconcile_live_case empty true dry-run LEAK_SCAN_LIVE=
+reconcile_live_case false true dry-run LEAK_SCAN_LIVE=false
+reconcile_live_case TRUE true dry-run LEAK_SCAN_LIVE=TRUE
+reconcile_live_case 1 true dry-run LEAK_SCAN_LIVE=1
+reconcile_live_case true false live LEAK_SCAN_LIVE=true
 
 # --- workflow file static checks ------------------------------------------------
 python3 - "$WF" <<'PYWF' >"$TMP/wf.out" 2>&1 && pass "workflow static checks" || fail "workflow static checks: $(cat "$TMP/wf.out")"
@@ -568,6 +597,8 @@ for name in ("scan", "scan-canary"):
             errors.append(name + ": pattern secret outside the scan step")
 if not re.search(r"dry_run:\n(?:\s+.*\n)*?\s+default: true", text):
     errors.append("dry_run must default to true")
+if "vars.LEAK_SCAN_LIVE" not in jobmap.get("reconcile", ""):
+    errors.append("reconcile must pass LEAK_SCAN_LIVE from the repo variable")
 for name in ("open-check", "close-check"):
     if "!inputs.dry_run" not in jobmap.get(name, ""):
         errors.append(name + " must not run in dry_run")
