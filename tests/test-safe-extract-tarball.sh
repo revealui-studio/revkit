@@ -147,6 +147,144 @@ else
   fail "missing archive: rc=$(cat "$TMP/miss.out.rc")"
 fi
 
+# --- a non-empty pre-existing destination is refused and left untouched ---
+mkdir -p "$TMP/ne-dest/keep"
+printf 'precious\n' > "$TMP/ne-dest/keep/data.txt"
+run "$TMP/ne.out" bash "$EXTRACT" "$TMP/ok.tar" "$TMP/ne-dest"
+if [[ "$(cat "$TMP/ne.out.rc")" == "2" ]] && grep -q 'not empty' "$TMP/ne.out" \
+  && [[ "$(cat "$TMP/ne-dest/keep/data.txt")" == "precious" ]]; then
+  pass "non-empty destination is refused and survives"
+else
+  fail "non-empty dest: rc=$(cat "$TMP/ne.out.rc") out=$(cat "$TMP/ne.out")"
+fi
+
+# --- a failed extract never deletes a pre-existing empty destination's parent data ---
+mkdir -p "$TMP/keepparent"
+printf 'sibling\n' > "$TMP/keepparent/sibling.txt"
+mkdir -p "$TMP/keepparent/empty-dest"
+run "$TMP/fail-keep.out" bash "$EXTRACT" "$TMP/sym.tar" "$TMP/keepparent/empty-dest"
+leftover=$(find "$TMP/keepparent" -maxdepth 1 -name '*.staging.*' | wc -l)
+if [[ "$(cat "$TMP/fail-keep.out.rc")" == "2" && -d "$TMP/keepparent/empty-dest" \
+  && "$(cat "$TMP/keepparent/sibling.txt")" == "sibling" && "$leftover" == "0" ]]; then
+  pass "failed extract removes only its own staging directory"
+else
+  fail "failed extract cleanup: rc=$(cat "$TMP/fail-keep.out.rc") leftover=$leftover"
+fi
+
+# --- an existing EMPTY destination is accepted ---
+mkdir -p "$TMP/empty-ok"
+run "$TMP/empty-ok.out" bash "$EXTRACT" "$TMP/ok.tar" "$TMP/empty-ok"
+if [[ "$(cat "$TMP/empty-ok.out.rc")" == "0" && -f "$TMP/empty-ok/sub/file.txt" ]]; then
+  pass "empty existing destination is accepted"
+else
+  fail "empty dest: rc=$(cat "$TMP/empty-ok.out.rc") out=$(cat "$TMP/empty-ok.out")"
+fi
+
+# --- a symlink destination is refused ---
+mkdir -p "$TMP/link-target"
+ln -s "$TMP/link-target" "$TMP/link-dest"
+run "$TMP/link.out" bash "$EXTRACT" "$TMP/ok.tar" "$TMP/link-dest"
+if [[ "$(cat "$TMP/link.out.rc")" == "2" ]] && grep -q 'symlink' "$TMP/link.out" \
+  && [[ -z "$(ls -A "$TMP/link-target")" ]]; then
+  pass "symlink destination is refused"
+else
+  fail "symlink dest: rc=$(cat "$TMP/link.out.rc") out=$(cat "$TMP/link.out")"
+fi
+
+# --- modes are normalised: no execute, setuid or setgid bits ---
+python3 - "$TMP" <<'PYMODE'
+import io, sys, tarfile
+tmp = sys.argv[1]
+with tarfile.open(tmp + "/modes.tar", "w") as tf:
+    d = tarfile.TarInfo("d"); d.type = tarfile.DIRTYPE; d.mode = 0o2777
+    tf.addfile(d)
+    f = tarfile.TarInfo("d/run.sh"); f.mode = 0o4777; f.size = 3
+    tf.addfile(f, io.BytesIO(b"id\n"))
+PYMODE
+run "$TMP/modes.out" bash "$EXTRACT" "$TMP/modes.tar" "$TMP/modes-dest"
+fmode=$(stat -c '%a' "$TMP/modes-dest/d/run.sh" 2>/dev/null || echo none)
+dmode=$(stat -c '%a' "$TMP/modes-dest/d" 2>/dev/null || echo none)
+if [[ "$(cat "$TMP/modes.out.rc")" == "0" && "$fmode" == "644" && "$dmode" == "755" ]]; then
+  pass "modes are normalised (file 644, directory 755)"
+else
+  fail "modes: rc=$(cat "$TMP/modes.out.rc") file=$fmode dir=$dmode out=$(cat "$TMP/modes.out")"
+fi
+
+# --- member names with newlines or a workflow command prefix are never echoed raw ---
+python3 - "$TMP" <<'PYNAME'
+import io, sys, tarfile
+tmp = sys.argv[1]
+for label, name in (("nl", "a\n::error::forged\nb.txt"), ("cmd", "../::error::forged")):
+    with tarfile.open("%s/name-%s.tar" % (tmp, label), "w") as tf:
+        i = tarfile.TarInfo(name); i.size = 2
+        tf.addfile(i, io.BytesIO(b"hi"))
+PYNAME
+for label in nl cmd; do
+  run "$TMP/name-$label.out" bash "$EXTRACT" "$TMP/name-$label.tar" "$TMP/name-$label-dest"
+  if [[ "$(cat "$TMP/name-$label.out.rc")" == "2" ]] && ! grep -q '^::' "$TMP/name-$label.out" \
+    && [[ "$(wc -l <"$TMP/name-$label.out")" == "1" ]] && [[ ! -e "$TMP/name-$label-dest" ]]; then
+    pass "hostile member name is escaped in the message ($label)"
+  else
+    fail "member name ($label): rc=$(cat "$TMP/name-$label.out.rc") out=$(cat "$TMP/name-$label.out")"
+  fi
+done
+
+# --- helper: run with a shimmed PATH ---
+SHIMS="$TMP/shims"
+mkdir -p "$SHIMS"
+REAL_PY=$(command -v python3)
+
+# --- missing data filter: refuse to extract at all ---
+cat > "$SHIMS/python3" <<SHIM
+#!/usr/bin/env bash
+case "\$*" in
+  *hasattr*data_filter*|*'hasattr(tarfile'*) exit 1 ;;
+esac
+exec "$REAL_PY" "\$@"
+SHIM
+chmod +x "$SHIMS/python3"
+run "$TMP/nofilter.out" env PATH="$SHIMS:$PATH" bash "$EXTRACT" "$TMP/ok.tar" "$TMP/nofilter-dest"
+if [[ "$(cat "$TMP/nofilter.out.rc")" == "2" ]] && grep -q 'data filter' "$TMP/nofilter.out" \
+  && [[ ! -e "$TMP/nofilter-dest" ]]; then
+  pass "missing data filter exits 2 without extracting"
+else
+  fail "no filter: rc=$(cat "$TMP/nofilter.out.rc") out=$(cat "$TMP/nofilter.out")"
+fi
+
+# --- time budget: a stuck extractor is killed and the script exits 2 ---
+cat > "$SHIMS/python3" <<SHIM
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "-" ]]; then
+  exec sleep 60
+fi
+exec "$REAL_PY" "\$@"
+SHIM
+chmod +x "$SHIMS/python3"
+run "$TMP/slow.out" env PATH="$SHIMS:$PATH" LEAK_EXTRACT_MAX_SECONDS=1 \
+  bash "$EXTRACT" "$TMP/ok.tar" "$TMP/slow-dest"
+slow_left=$(find "$TMP" -maxdepth 1 -name 'slow-dest*' | wc -l)
+if [[ "$(cat "$TMP/slow.out.rc")" == "2" ]] && grep -q 'time budget' "$TMP/slow.out" && [[ "$slow_left" == "0" ]]; then
+  pass "stuck extractor is stopped at the time budget"
+else
+  fail "timeout: rc=$(cat "$TMP/slow.out.rc") left=$slow_left out=$(cat "$TMP/slow.out")"
+fi
+rm -f "$SHIMS/python3"
+
+# --- missing timeout command: fail closed ---
+FARM="$TMP/farm"
+mkdir -p "$FARM"
+for tool in dirname find mktemp chmod rm rmdir mv id stat mkdir cat sleep; do
+  src=$(command -v "$tool" || true)
+  [[ -n "$src" ]] && ln -sf "$src" "$FARM/$tool"
+done
+ln -sf "$REAL_PY" "$FARM/python3"
+run "$TMP/notimeout.out" env PATH="$FARM" "$(command -v bash)" "$EXTRACT" "$TMP/ok.tar" "$TMP/notimeout-dest"
+if [[ "$(cat "$TMP/notimeout.out.rc")" == "2" ]] && grep -q 'timeout command is required' "$TMP/notimeout.out"; then
+  pass "missing timeout command exits 2"
+else
+  fail "no timeout: rc=$(cat "$TMP/notimeout.out.rc") out=$(cat "$TMP/notimeout.out")"
+fi
+
 echo "=== test-safe-extract-tarball.sh: $PASS passed, $FAIL failed ==="
 if [[ "$FAIL" -ne 0 ]]; then
   exit 1

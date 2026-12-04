@@ -97,6 +97,139 @@ fi
 # Unused SHA3 keeps the file from looking unused to shellcheck-unaware readers.
 : "$SHA3"
 
+# --- per-repository cap: many PRs cannot dodge it ---
+REPO2=revealui-studio/other-repo
+for i in 1 2 3 4 5; do
+  run "$TMP/rc$i.out" env LEAK_SCAN_NOW=2000 LEAK_SCAN_RATE_LIMIT=6 LEAK_SCAN_REPO_RATE_LIMIT=5 \
+    bash "$RL" --repo "$REPO2" --pr "$i" --state-dir "$TMP/state" --sha "$(printf '%040d' $((100 + i)))"
+done
+run "$TMP/rc6.out" env LEAK_SCAN_NOW=2000 LEAK_SCAN_RATE_LIMIT=6 LEAK_SCAN_REPO_RATE_LIMIT=5 \
+  bash "$RL" --repo "$REPO2" --pr 6 --state-dir "$TMP/state" --sha "$(printf '%040d' 106)"
+if [[ "$(cat "$TMP/rc5.out.rc")" == "0" && "$(cat "$TMP/rc6.out.rc")" == "1" ]] \
+  && grep -q '^deny-repo 5/5$' "$TMP/rc6.out"; then
+  pass "repository cap denies a sixth PR even though each PR is under its own cap"
+else
+  fail "repo cap: rc5=$(cat "$TMP/rc5.out.rc") rc6=$(cat "$TMP/rc6.out.rc") out=$(cat "$TMP/rc6.out")"
+fi
+
+# --- a repeat sha does not consume the repository cap ---
+run "$TMP/rrep.out" env LEAK_SCAN_NOW=2100 LEAK_SCAN_RATE_LIMIT=6 LEAK_SCAN_REPO_RATE_LIMIT=5 \
+  bash "$RL" --repo "$REPO2" --pr 1 --state-dir "$TMP/state" --sha "$(printf '%040d' 101)"
+if [[ "$(cat "$TMP/rrep.out.rc")" == "0" ]] && grep -q '^admit-repeat ' "$TMP/rrep.out"; then
+  pass "repeat sha is admitted even when the repository cap is full"
+else
+  fail "repeat at repo cap: rc=$(cat "$TMP/rrep.out.rc") out=$(cat "$TMP/rrep.out")"
+fi
+
+# --- the repository cap expires with the window ---
+run "$TMP/rwin.out" env LEAK_SCAN_NOW=9000 LEAK_SCAN_RATE_LIMIT=6 LEAK_SCAN_REPO_RATE_LIMIT=5 \
+  bash "$RL" --repo "$REPO2" --pr 6 --state-dir "$TMP/state" --sha "$(printf '%040d' 106)"
+if [[ "$(cat "$TMP/rwin.out.rc")" == "0" ]]; then
+  pass "repository cap expires with the window"
+else
+  fail "repo window: rc=$(cat "$TMP/rwin.out.rc") out=$(cat "$TMP/rwin.out")"
+fi
+
+# --- repository keys are case-insensitive and cannot collide through underscores ---
+run "$TMP/case1.out" env LEAK_SCAN_NOW=3000 LEAK_SCAN_REPO_RATE_LIMIT=2 \
+  bash "$RL" --repo Acme/Widget --pr 1 --state-dir "$TMP/state2" --sha "$(printf '%040d' 201)"
+run "$TMP/case2.out" env LEAK_SCAN_NOW=3000 LEAK_SCAN_REPO_RATE_LIMIT=2 \
+  bash "$RL" --repo acme/widget --pr 2 --state-dir "$TMP/state2" --sha "$(printf '%040d' 202)"
+run "$TMP/case3.out" env LEAK_SCAN_NOW=3000 LEAK_SCAN_REPO_RATE_LIMIT=2 \
+  bash "$RL" --repo ACME/WIDGET --pr 3 --state-dir "$TMP/state2" --sha "$(printf '%040d' 203)"
+if [[ "$(cat "$TMP/case3.out.rc")" == "1" ]] && grep -q '^deny-repo 2/2$' "$TMP/case3.out"; then
+  pass "repository names are matched case-insensitively"
+else
+  fail "case: out=$(cat "$TMP/case3.out")"
+fi
+run "$TMP/coll1.out" env LEAK_SCAN_NOW=3000 LEAK_SCAN_REPO_RATE_LIMIT=1 \
+  bash "$RL" --repo a__b/c --pr 1 --state-dir "$TMP/state3"
+run "$TMP/coll2.out" env LEAK_SCAN_NOW=3000 LEAK_SCAN_REPO_RATE_LIMIT=1 \
+  bash "$RL" --repo a/b__c --pr 1 --state-dir "$TMP/state3"
+if [[ "$(cat "$TMP/coll1.out.rc")" == "0" && "$(cat "$TMP/coll2.out.rc")" == "0" ]]; then
+  pass "a__b/c and a/b__c do not share state"
+else
+  fail "collision: $(cat "$TMP/coll2.out")"
+fi
+
+# --- state directory trust checks ---
+mkdir -p "$TMP/real-state"
+ln -s "$TMP/real-state" "$TMP/link-state"
+run "$TMP/sd-link.out" bash "$RL" --repo revealui-studio/x --pr 1 --state-dir "$TMP/link-state"
+if [[ "$(cat "$TMP/sd-link.out.rc")" == "2" ]] && grep -q 'symlink' "$TMP/sd-link.out"; then
+  pass "symlink state directory is refused"
+else
+  fail "state symlink: rc=$(cat "$TMP/sd-link.out.rc") out=$(cat "$TMP/sd-link.out")"
+fi
+mkdir -p "$TMP/open-state"
+chmod 777 "$TMP/open-state"
+run "$TMP/sd-open.out" bash "$RL" --repo revealui-studio/x --pr 1 --state-dir "$TMP/open-state"
+if [[ "$(cat "$TMP/sd-open.out.rc")" == "2" ]] && grep -q 'writable by group or others' "$TMP/sd-open.out"; then
+  pass "group or world writable state directory is refused"
+else
+  fail "state perms: rc=$(cat "$TMP/sd-open.out.rc") out=$(cat "$TMP/sd-open.out")"
+fi
+run "$TMP/sd-new.out" bash "$RL" --repo revealui-studio/x --pr 1 --state-dir "$TMP/fresh-state/nested"
+if [[ "$(cat "$TMP/sd-new.out.rc")" == "0" ]] && [[ "$(stat -c '%a' "$TMP/fresh-state/nested")" == "700" ]]; then
+  pass "a new state directory is created with mode 700"
+else
+  fail "state create: rc=$(cat "$TMP/sd-new.out.rc") mode=$(stat -c '%a' "$TMP/fresh-state/nested" 2>/dev/null)"
+fi
+
+# --- flock is required: fail closed when it is missing ---
+FARM="$TMP/farm"
+mkdir -p "$FARM"
+for tool in dirname mkdir chmod mktemp mv id stat date cat rm; do
+  src=$(command -v "$tool" || true)
+  [[ -n "$src" ]] && ln -sf "$src" "$FARM/$tool"
+done
+run "$TMP/noflock.out" env PATH="$FARM" "$(command -v bash)" "$RL" \
+  --repo revealui-studio/x --pr 1 --state-dir "$TMP/noflock-state"
+if [[ "$(cat "$TMP/noflock.out.rc")" == "2" ]] && grep -q 'flock is required' "$TMP/noflock.out" \
+  && [[ ! -e "$TMP/noflock-state" ]]; then
+  pass "missing flock exits 2 and records nothing"
+else
+  fail "no flock: rc=$(cat "$TMP/noflock.out.rc") out=$(cat "$TMP/noflock.out")"
+fi
+
+# --- a held lock times out with exit 2 instead of waiting forever ---
+mkdir -p "$TMP/lock-state"
+chmod 700 "$TMP/lock-state"
+run "$TMP/lock-prep.out" bash "$RL" --repo revealui-studio/x --pr 1 --state-dir "$TMP/lock-state"
+(
+  exec 7>>"$TMP/lock-state/revealui-studio/x/repo.lock"
+  flock 7
+  sleep 4
+) &
+holder=$!
+sleep 1
+run "$TMP/locked.out" env LEAK_SCAN_LOCK_SECS=1 bash "$RL" --repo revealui-studio/x --pr 2 --state-dir "$TMP/lock-state"
+wait "$holder" || true
+if [[ "$(cat "$TMP/locked.out.rc")" == "2" ]] && grep -q 'could not take the repository lock' "$TMP/locked.out"; then
+  pass "lock timeout exits 2"
+else
+  fail "lock timeout: rc=$(cat "$TMP/locked.out.rc") out=$(cat "$TMP/locked.out")"
+fi
+
+# --- concurrent runs are serialised: exactly the cap is admitted ---
+mkdir -p "$TMP/conc-state"
+chmod 700 "$TMP/conc-state"
+for i in $(seq 1 12); do
+  ( set +e; env LEAK_SCAN_NOW=5000 LEAK_SCAN_RATE_LIMIT=6 LEAK_SCAN_REPO_RATE_LIMIT=60 \
+      bash "$RL" --repo revealui-studio/conc --pr 1 --state-dir "$TMP/conc-state" \
+      --sha "$(printf '%040d' $((300 + i)))" >"$TMP/conc-$i.out" 2>&1; echo $? >"$TMP/conc-$i.rc" ) &
+done
+wait
+admitted=0
+for i in $(seq 1 12); do
+  [[ "$(cat "$TMP/conc-$i.rc")" == "0" ]] && admitted=$((admitted + 1))
+done
+if [[ "$admitted" == "6" ]]; then
+  pass "12 concurrent runs admit exactly 6"
+else
+  fail "concurrency: admitted=$admitted"
+fi
+
 echo "=== test-leak-scan-rate-limit.sh: $PASS passed, $FAIL failed ==="
 if [[ "$FAIL" -ne 0 ]]; then
   exit 1

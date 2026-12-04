@@ -24,6 +24,19 @@
 # default-branch .leakignore). LEAK_SCAN_ROOT, if set, is stripped from
 # printed paths. Git-ignore filtering is disabled (the tree is a snapshot).
 #
+# Path handling: grep output is read NUL-delimited (grep -Z), so a file
+# name containing a colon is attributed to its true path and the allowlist
+# is always keyed on that true path. A scanned path that contains a
+# newline or any other control character is refused in every output mode
+# with a distinct "NO-GO" line and exit 1; only an escaped form of such a
+# name is ever printed. Every attacker-controlled name or line that is
+# printed is escaped (control characters and backslashes are written as
+# \xHH or doubled backslashes, a leading "::" is neutralised) and
+# length-capped, so a name cannot forge a log line or a workflow command.
+#
+# In LEAK_SCAN_TREE_UNTRUSTED=1 mode a grep failure (for example an
+# invalid pattern regex) exits 2 instead of being read as "no hits".
+#
 # Uses POSIX grep -rE so it runs anywhere (CI, pre-push, bare shells).
 # Safe to rerun; read-only.
 
@@ -57,6 +70,91 @@ scan_tree_untrusted=0
 case "${LEAK_SCAN_TREE_UNTRUSTED:-}" in
   1|true|TRUE|yes|YES) scan_tree_untrusted=1 ;;
 esac
+
+# --- Output hygiene helpers ---
+#
+# leak_sanitize <max-len> <string>: sets SAFE_OUT to a log-safe form of an
+# attacker-controlled string. Printable ASCII is kept. Control characters,
+# DEL and bytes above 0x7e become \xHH, a backslash becomes two backslashes,
+# text over max-len is cut and gets "...", and a leading "::" becomes
+# \:\: so the result can never start a workflow command.
+leak_sanitize() {
+  local LC_ALL=C
+  local max="$1" s="$2" out="" ch code esc i trunc=""
+  if (( ${#s} > max )); then
+    s="${s:0:max}"
+    trunc="..."
+  fi
+  if [[ "$s" =~ [^\ -~] || "$s" == *"\\"* ]]; then
+    for (( i = 0; i < ${#s}; i++ )); do
+      ch="${s:i:1}"
+      if [[ "$ch" == "\\" ]]; then
+        out+="\\\\"
+      elif [[ "$ch" =~ [\ -~] ]]; then
+        out+="$ch"
+      else
+        printf -v code '%d' "'$ch"
+        code=$(( code & 255 ))
+        printf -v esc '\\x%02x' "$code"
+        out+="$esc"
+      fi
+    done
+  else
+    out="$s"
+  fi
+  if [[ "$out" == "::"* ]]; then
+    out="\\:\\:${out:2}"
+  fi
+  SAFE_OUT="${out}${trunc}"
+}
+
+# json_escape_plain <string>: sets JSON_OUT for a string that is already
+# printable ASCII (the output of leak_sanitize).
+json_escape_plain() {
+  local s="$1"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  JSON_OUT="$s"
+}
+
+# Refuse any scanned path that contains a control character (a newline
+# included). The names are never printed raw.
+leak_refuse_control_paths() {
+  local LC_ALL=C
+  local p rel d
+  local -a name_args=() bad=()
+  for d in "${EXCLUDE_DIRS[@]}"; do
+    [[ ${#name_args[@]} -gt 0 ]] && name_args+=( -o )
+    name_args+=( -name "$d" )
+  done
+  while IFS= read -r -d '' p; do
+    if [[ "$p" =~ [[:cntrl:]] ]]; then
+      bad+=("$p")
+    fi
+  done < <(find "${SCAN_PATHS[@]}" -type d \( "${name_args[@]}" \) -prune -o -print0 2>/dev/null)
+  if [[ ${#bad[@]} -eq 0 ]]; then
+    return 0
+  fi
+  local shown=0 json_items=""
+  for p in "${bad[@]}"; do
+    rel="$p"
+    if [[ -n "${LEAK_SCAN_ROOT:-}" ]]; then
+      rel="${p#"${LEAK_SCAN_ROOT%/}"/}"
+    fi
+    if (( shown < 20 )); then
+      leak_sanitize 200 "$rel"
+      echo "[leak-check] NO-GO - scanned path contains a control character, scan refused: $SAFE_OUT" >&2
+      json_escape_plain "$SAFE_OUT"
+      json_items+="${json_items:+,}\"$JSON_OUT\""
+    fi
+    shown=$((shown + 1))
+  done
+  echo "[leak-check] NO-GO - ${#bad[@]} path(s) with control characters. Rename them before scanning." >&2
+  if [[ -n "${LEAK_JSON:-}" ]]; then
+    printf '{"no_go":[%s],"no_go_count":%d}\n' "$json_items" "${#bad[@]}"
+  fi
+  exit 1
+}
 
 # --- Patterns that must never appear in public content ---
 #
@@ -265,6 +363,14 @@ skip_untracked_ignored() {
   return 0
 }
 
+leak_refuse_control_paths
+
+grep_out="$(mktemp "${TMPDIR:-/tmp}/leak-grep.XXXXXX")" || {
+  echo "[leak-check] error: cannot create a temporary file" >&2
+  exit 2
+}
+trap 'rm -f "$grep_out"' EXIT
+
 violations=0
 json_entries=()
 declare -A SECRET_PATHS_SEEN=()
@@ -281,11 +387,16 @@ for entry in "${PATTERNS[@]}"; do
   regex="${entry#*|}"
   regex="${regex%|*}"
 
-  # grep -rEIn: recursive, extended-regex, skip binary, show line numbers.
-  while IFS= read -r hit; do
-    [[ -z "$hit" ]] && continue
-    file="${hit%%:*}"
-    rest_="${hit#*:}"
+  # grep -rEInHZ: recursive, extended-regex, skip binary, show line numbers,
+  # print the file name, NUL after it. Each record is "<file>\0<line>:<content>\n",
+  # so a colon or any other byte in a file name cannot shift the fields.
+  grep -rEInHZ "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" >"$grep_out" 2>/dev/null
+  grep_rc=$?
+  if (( grep_rc > 1 )) && [[ "$scan_tree_untrusted" -eq 1 ]]; then
+    echo "[leak-check] error: pattern scan failed (grep exit $grep_rc); refusing to report a clean result." >&2
+    exit 2
+  fi
+  while IFS= read -r -d '' file && IFS= read -r rest_; do
     line="${rest_%%:*}"
     content="${rest_#*:}"
 
@@ -329,22 +440,25 @@ for entry in "${PATTERNS[@]}"; do
           SECRET_PATHS_SEEN["$display_path"]=1
           secret_path_list+=("$display_path")
           if [[ -z "${LEAK_JSON:-}" ]]; then
-            printf '[LEAK] %s\n' "$display_path"
+            leak_sanitize 200 "$display_path"
+            printf '[LEAK] %s\n' "$SAFE_OUT"
           fi
         fi
       else
         public_hit_count=$((public_hit_count + 1))
         if [[ -z "${LEAK_JSON:-}" ]]; then
-          printf '[LEAK:%s] %s:%s\n' "$tag" "$display_path" "$line"
+          leak_sanitize 200 "$display_path"
+          printf '[LEAK:%s] %s:%s\n' "$tag" "$SAFE_OUT" "$line"
         else
           if command -v jq >/dev/null 2>&1; then
             json_entries+=("$(jq -cn --arg tag "$tag" --arg file "$display_path" --arg line "$line" \
               '{tag:$tag, file:$file, line:($line|tonumber)}')")
           else
-            safe_tag="${tag//\\/\\\\}"
-            safe_tag="${safe_tag//\"/\\\"}"
-            safe_file="${display_path//\\/\\\\}"
-            safe_file="${safe_file//\"/\\\"}"
+            json_escape_plain "$tag"
+            safe_tag="$JSON_OUT"
+            leak_sanitize 400 "$display_path"
+            json_escape_plain "$SAFE_OUT"
+            safe_file="$JSON_OUT"
             json_entries+=("{\"tag\":\"$safe_tag\",\"file\":\"$safe_file\",\"line\":$line}")
           fi
         fi
@@ -354,20 +468,27 @@ for entry in "${PATTERNS[@]}"; do
         json_entries+=("$(jq -cn --arg tag "$tag" --arg file "$file" --arg line "$line" --arg reason "$reason" --arg content "$content" \
           '{tag:$tag, file:$file, line:($line|tonumber), reason:$reason, content:$content}')")
       else
-        # Escape backslashes first, then double quotes, then control chars
-        safe_content="${content//\\/\\\\}"
-        safe_content="${safe_content//\"/\\\"}"
-        safe_content="${safe_content//$'\n'/\\n}"
-        safe_content="${safe_content//$'\t'/\\t}"
-        safe_reason="${reason//\\/\\\\}"
-        safe_reason="${safe_reason//\"/\\\"}"
-        json_entries+=("{\"tag\":\"$tag\",\"file\":\"$file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
+        # Escape control characters and backslashes, then JSON-quote
+        leak_sanitize 500 "$content"
+        json_escape_plain "$SAFE_OUT"
+        safe_content="$JSON_OUT"
+        json_escape_plain "$reason"
+        safe_reason="$JSON_OUT"
+        json_escape_plain "$tag"
+        safe_tag="$JSON_OUT"
+        leak_sanitize 400 "$file"
+        json_escape_plain "$SAFE_OUT"
+        safe_file="$JSON_OUT"
+        json_entries+=("{\"tag\":\"$safe_tag\",\"file\":\"$safe_file\",\"line\":$line,\"reason\":\"$safe_reason\",\"content\":\"$safe_content\"}")
       fi
     else
-      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$file" "$line" "$reason" "$content"
+      leak_sanitize 200 "$file"
+      safe_file_out="$SAFE_OUT"
+      leak_sanitize 500 "$content"
+      printf '[LEAK:%s] %s:%s - %s\n  → %s\n' "$tag" "$safe_file_out" "$line" "$reason" "$SAFE_OUT"
     fi
     violations=$((violations+1))
-  done < <(grep -rEIn "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" 2>/dev/null || true)
+  done <"$grep_out"
 done
 
 if [[ "$LEAK_REPORT" == "paths" && -n "${LEAK_JSON:-}" ]]; then

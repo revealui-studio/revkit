@@ -205,6 +205,132 @@ else
   fail "default mode changed: $(cat "$TMP/default-mode.txt")"
 fi
 
+# --- colon in a file name cannot borrow an allowlisted path (finding 1) ---
+mkdir -p "$TMP/colon-tree"
+printf '%s\n' "$HOME_PATH" > "$TMP/colon-tree/home.txt:1:y"
+printf 'home.txt abs-home-path\n' > "$TMP/colon.leakignore"
+run_scan "$TMP/colon.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_REPORT=paths \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_IGNORE_FILE="$TMP/colon.leakignore" \
+  LEAK_SCAN_ROOT="$TMP/colon-tree" \
+  bash "$SCAN" "$TMP/colon-tree"
+if [[ "$(cat "$TMP/colon.txt.rc")" == "1" ]] && grep -q -F 'home.txt:1:y' "$TMP/colon.txt"; then
+  pass "colon in a file name does not hide behind an allowlisted path"
+else
+  fail "colon bypass: rc=$(cat "$TMP/colon.txt.rc") out=$(cat "$TMP/colon.txt")"
+fi
+
+# --- same bypass in default and JSON output modes ---
+run_scan "$TMP/colon-default.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_IGNORE_FILE="$TMP/colon.leakignore" \
+  LEAK_SCAN_ROOT="$TMP/colon-tree" \
+  bash "$SCAN" "$TMP/colon-tree"
+if [[ "$(cat "$TMP/colon-default.txt.rc")" == "1" ]] && grep -q -F 'home.txt:1:y' "$TMP/colon-default.txt"; then
+  pass "colon file name is attributed to its true path in default mode"
+else
+  fail "colon default: rc=$(cat "$TMP/colon-default.txt.rc") out=$(cat "$TMP/colon-default.txt")"
+fi
+
+# --- a legitimately allowlisted file still passes next to the colon file ---
+mkdir -p "$TMP/colon-ok"
+printf '%s\n' "$HOME_PATH" > "$TMP/colon-ok/home.txt"
+run_scan "$TMP/colon-ok.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_REPORT=paths \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_IGNORE_FILE="$TMP/colon.leakignore" \
+  LEAK_SCAN_ROOT="$TMP/colon-ok" \
+  bash "$SCAN" "$TMP/colon-ok"
+if [[ "$(cat "$TMP/colon-ok.txt.rc")" == "0" ]]; then
+  pass "true allowlisted path is still suppressed"
+else
+  fail "allowlisted true path: rc=$(cat "$TMP/colon-ok.txt.rc") out=$(cat "$TMP/colon-ok.txt")"
+fi
+
+# --- a newline in a file name is refused with NO-GO, never printed raw ---
+mkdir -p "$TMP/nl-tree"
+nl_name=$'docs/ok.md\n[LEAK] forged line'
+mkdir -p "$TMP/nl-tree/docs"
+printf 'clean\n' > "$TMP/nl-tree/$nl_name"
+for mode in "" paths; do
+  run_scan "$TMP/nl-$mode.txt" env \
+    PRIVATE_LEAK_ALLOW_EMPTY=1 \
+    LEAK_REPORT="$mode" \
+    LEAK_SCAN_TREE_UNTRUSTED=1 \
+    LEAK_SCAN_ROOT="$TMP/nl-tree" \
+    bash "$SCAN" "$TMP/nl-tree"
+  if [[ "$(cat "$TMP/nl-$mode.txt.rc")" == "1" ]] && grep -q 'NO-GO' "$TMP/nl-$mode.txt" \
+    && ! grep -q '^\[LEAK\] forged line' "$TMP/nl-$mode.txt" \
+    && grep -q -F 'docs/ok.md\x0a[LEAK] forged line' "$TMP/nl-$mode.txt"; then
+    pass "newline file name is refused with NO-GO (LEAK_REPORT='$mode')"
+  else
+    fail "newline name ($mode): rc=$(cat "$TMP/nl-$mode.txt.rc") out=$(cat "$TMP/nl-$mode.txt")"
+  fi
+done
+
+# --- JSON mode: NO-GO is reported as JSON as well as on stderr ---
+run_scan "$TMP/nl-json.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_JSON=1 \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_SCAN_ROOT="$TMP/nl-tree" \
+  bash "$SCAN" "$TMP/nl-tree"
+if [[ "$(cat "$TMP/nl-json.txt.rc")" == "1" ]] && grep -q '"no_go_count":1' "$TMP/nl-json.txt"; then
+  pass "JSON mode reports the NO-GO"
+else
+  fail "newline name (json): rc=$(cat "$TMP/nl-json.txt.rc") out=$(cat "$TMP/nl-json.txt")"
+fi
+
+# --- a hit in a file named like a workflow command cannot inject one ---
+mkdir -p "$TMP/inj-tree"
+printf '%s\n' "$HOME_PATH" > "$TMP/inj-tree/::error::forged"
+run_scan "$TMP/inj.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_REPORT=paths \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_SCAN_ROOT="$TMP/inj-tree" \
+  bash "$SCAN" "$TMP/inj-tree"
+if [[ "$(cat "$TMP/inj.txt.rc")" == "1" ]] && ! grep -q '^::' "$TMP/inj.txt"; then
+  pass "no output line starts with a workflow command prefix"
+else
+  fail "injection: rc=$(cat "$TMP/inj.txt.rc") out=$(cat "$TMP/inj.txt")"
+fi
+
+# --- a very long file name is length-capped in output ---
+mkdir -p "$TMP/long-tree"
+long_name=$(printf 'a%.0s' $(seq 1 200))
+printf '%s\n' "$HOME_PATH" > "$TMP/long-tree/${long_name}.txt"
+run_scan "$TMP/long.txt" env \
+  PRIVATE_LEAK_ALLOW_EMPTY=1 \
+  LEAK_REPORT=paths \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_SCAN_ROOT="$TMP/long-tree" \
+  bash "$SCAN" "$TMP/long-tree"
+if [[ "$(cat "$TMP/long.txt.rc")" == "1" ]] && grep -q '\.\.\.' "$TMP/long.txt" \
+  && [[ "$(awk '{ if (length($0) > m) m = length($0) } END { print m }' "$TMP/long.txt")" -lt 260 ]]; then
+  pass "long file names are capped in output"
+else
+  fail "long name: rc=$(cat "$TMP/long.txt.rc") out=$(cat "$TMP/long.txt")"
+fi
+
+# --- an invalid pattern regex in untrusted mode fails closed ---
+run_scan "$TMP/badre.txt" env \
+  GITHUB_ACTIONS=true \
+  LEAK_REPORT=paths \
+  LEAK_SCAN_TREE_UNTRUSTED=1 \
+  LEAK_SCAN_ROOT="$TMP/clean-tree" \
+  PRIVATE_LEAK_PATTERNS='broken-tag|([unclosed|a broken regex on purpose' \
+  bash "$SCAN" "$TMP/clean-tree"
+if [[ "$(cat "$TMP/badre.txt.rc")" == "2" ]]; then
+  pass "grep failure in untrusted mode exits 2, not 0"
+else
+  fail "bad regex: rc=$(cat "$TMP/badre.txt.rc") out=$(cat "$TMP/badre.txt")"
+fi
+
 echo "=== test-leak-report-paths.sh: $PASS passed, $FAIL failed ==="
 if [[ "$FAIL" -ne 0 ]]; then
   exit 1
