@@ -10,6 +10,8 @@
 #   bash bootstrap.sh                  # install (claude adapter off)
 #   bash bootstrap.sh --dry-run        # preview steps, make no changes
 #   bash bootstrap.sh --claude-adapter # also project ~/.claude from ~/.revealui
+#   bash bootstrap.sh --revert         # WSL: remove the optional DNS drop-in only
+#                                      # (full boot revert: shell/setup-wsl-boot.sh --revert)
 #
 # REVKIT_CLAUDE_ADAPTER=1 is the same opt-in as --claude-adapter.
 # REVKIT_BOOTSTRAP_ONLY=control runs only the native control layer (tests).
@@ -17,6 +19,7 @@
 set -euo pipefail
 
 DRY_RUN=0
+REVERT=0
 CLAUDE_ADAPTER=0
 if [ "${REVKIT_CLAUDE_ADAPTER:-0}" = "1" ]; then
   CLAUDE_ADAPTER=1
@@ -24,6 +27,7 @@ fi
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --revert) REVERT=1 ;;
     --claude-adapter) CLAUDE_ADAPTER=1 ;;
     *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 1 ;;
   esac
@@ -45,6 +49,25 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "$SCRIPT_DIR/shell/lib/native-home.sh"
 
 echo ""
+
+if [ "$REVERT" -eq 1 ]; then
+  if ! revkit_is_wsl; then
+    echo "bootstrap --revert is only implemented on WSL (optional DNS drop-in removal)." >&2
+    exit 1
+  fi
+  # Always remove the system path. Ignore REV_DNS_DROPIN_DEST here;
+  # that variable is a test-only override for non-sudo helpers.
+  DNS_DROPIN_SYSTEM="/etc/systemd/resolved.conf.d/10-wsl-dns.conf"
+  DNS_LIB="$SCRIPT_DIR/shell/lib/wsl-dns.sh"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    printf '  [dry-run] would remove %s and reload systemd-resolved\n' "$DNS_DROPIN_SYSTEM"
+    exit 0
+  fi
+  echo "=== RevKit Bootstrap revert (optional DNS drop-in only) ==="
+  sudo env -u REV_DNS_DROPIN_DEST bash -c 'set -euo pipefail; . "$1"; revkit_wsl_dns_remove /etc/systemd/resolved.conf.d/10-wsl-dns.conf; revkit_wsl_dns_reload' bash "$DNS_LIB"
+  exit $?
+fi
+
 echo "=== RevKit Bootstrap ==="
 echo "Source:   $SCRIPT_DIR"
 echo "Platform: $REVKIT_OS"
@@ -484,7 +507,7 @@ if revkit_is_wsl; then
   BOOT_SCRIPT="$SCRIPT_DIR/shell/setup-wsl-boot.sh"
   if [ -f "$BOOT_SCRIPT" ]; then
     if [ "$DRY_RUN" -eq 0 ]; then
-      sudo bash "$BOOT_SCRIPT"
+      sudo REVKIT_WSL_DNS="${REVKIT_WSL_DNS:-}" bash "$BOOT_SCRIPT"
     else
       printf '  [dry-run] would run %s\n' "$BOOT_SCRIPT"
     fi

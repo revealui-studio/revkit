@@ -5,9 +5,13 @@ function Start-WSL {
     [CmdletBinding()]
     [OutputType([void])]
     param(
-        [string]$Distribution = 'Ubuntu',
+        [string]$Distribution,
         [switch]$NoFilter
     )
+
+    if ([string]::IsNullOrWhiteSpace($Distribution)) {
+        $Distribution = Get-RevkitWslDistro
+    }
 
     if ($NoFilter) {
         wsl -d $Distribution
