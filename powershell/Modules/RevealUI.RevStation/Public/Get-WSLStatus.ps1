@@ -5,7 +5,7 @@ function Get-WSLStatus {
     [CmdletBinding()]
     [OutputType([PSCustomObject])]
     param(
-        [string]$Distribution = 'Ubuntu'
+        [string]$Distribution
     )
 
     Write-Host "`n=== WSL Status ===" -ForegroundColor Cyan
@@ -13,6 +13,10 @@ function Get-WSLStatus {
 
     Write-Host "`n=== WSL Version ===" -ForegroundColor Cyan
     wsl.exe --status
+
+    if ([string]::IsNullOrWhiteSpace($Distribution)) {
+        $Distribution = Get-RevkitWslDistro
+    }
 
     Write-Host "`n=== DevKit Tier ===" -ForegroundColor Cyan
     $tierRaw = wsl.exe -d $Distribution -e bash -c 'echo "${DEVKIT_TIER:-unknown}"' 2>&1

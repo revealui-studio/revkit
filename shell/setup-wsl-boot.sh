@@ -14,6 +14,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CONFIG_DIR="$SCRIPT_DIR/config"
 
+# Optional DNS drop-in helpers (REVKIT_WSL_DNS=1 to install).
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/lib/wsl-dns.sh"
+REV_DNS_DROPIN_SRC="$CONFIG_DIR/resolved.conf.d/10-wsl-dns.conf"
+
 # Deploy a config file (stripping CRLF) without ever truncating the destination
 # on a missing or unreadable source. A naive `sed ... > "$dest"` truncates $dest
 # BEFORE sed runs, so a missing source leaves a 0-byte boot-critical file and,
@@ -145,16 +150,20 @@ if [ "${1:-}" = "--revert" ]; then
         echo "  Not present, skipping"
     fi
 
-    # --- Step 5: Reload systemd ---
-    echo "[5/5] Reloading systemd daemon..."
+    # --- Step 5: Revert optional DNS and restore Windows-provided DNS ---
+    echo "[5/5] Reverting optional DNS drop-in and restoring generateResolvConf=true..."
+    revkit_wsl_dns_remove "$REV_DNS_DROPIN_SYSTEM_DEST"
+    revkit_wsl_conf_set_generate_resolv_conf true /etc/wsl.conf
+    revkit_wsl_dns_restore_resolv /etc/resolv.conf /run/systemd/resolve/stub-resolv.conf
+    revkit_wsl_dns_reload
     systemctl daemon-reload
     echo "  Done"
 
     echo ""
     echo "=== Revert Complete ==="
     echo ""
-    echo "Note: /etc/wsl.conf was NOT reverted (managed by bootstrap)."
-    echo "Restart WSL from Windows to apply: wsl --shutdown"
+    echo "Note: generateResolvConf was restored to true in /etc/wsl.conf."
+    echo "Run wsl --shutdown from Windows so wsl.conf and resolv.conf take effect."
     echo ""
     exit 0
 fi
@@ -167,10 +176,21 @@ echo "=== RevealUI WSL Boot Optimization ==="
 echo "Source: $CONFIG_DIR"
 echo ""
 
-# --- Step 1: Deploy wsl.conf ---
-echo "[1/6] Deploying wsl.conf → /etc/wsl.conf..."
+# --- Step 1: Deploy wsl.conf and systemd-resolved DNS drop-in ---
+echo "[1/6] Deploying wsl.conf -> /etc/wsl.conf..."
 deploy_config "$CONFIG_DIR/wsl.conf" /etc/wsl.conf
-echo "  Copied (boot-critical — not symlinked)"
+echo "  Copied (boot-critical, not symlinked)"
+if revkit_wsl_dns_should_install; then
+    echo "[1b] Installing optional systemd-resolved DNS (REVKIT_WSL_DNS)..."
+    revkit_wsl_conf_set_generate_resolv_conf false /etc/wsl.conf
+    revkit_wsl_dns_install "$REV_DNS_DROPIN_SRC"
+    revkit_wsl_dns_point_resolv_at_stub /etc/resolv.conf /run/systemd/resolve/stub-resolv.conf
+    revkit_wsl_dns_reload
+    echo "  Opt-in DNS is in place. Run wsl --shutdown from Windows so the wsl.conf change takes effect."
+else
+    echo "[1b] Skipping optional systemd-resolved DNS drop-in (default off; Windows-provided DNS via generateResolvConf=true). Set REVKIT_WSL_DNS=1 to opt in."
+    echo "  If you changed wsl.conf, run wsl --shutdown from Windows for it to take effect."
+fi
 
 # --- Step 2: Mask unnecessary services ---
 echo "[2/6] Masking unnecessary services..."

@@ -221,7 +221,7 @@ if [ "${DEVKIT_TIER:-}" = "T0" ]; then
 
     # 11. sandbox up refuses with tier error
     sandbox_err="$(sandbox-services.sh up 2>&1 || true)"
-    if echo "$sandbox_err" | grep -qi "T0\|tier\|not mounted"; then
+    if grep -qi "T0\|tier\|not mounted" <<< "$sandbox_err"; then
         check_pass "sandbox up correctly refuses at T0"
     else
         check_fail "sandbox up did not refuse at T0"
@@ -282,8 +282,10 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
     fi
 
     if $docker_ok; then
+        docker_names="$(docker ps --format '{{.Names}}' 2>/dev/null || true)"
+
         # 18. Postgres container healthy
-        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^sandbox-postgres$'; then
+        if grep -q '^sandbox-postgres$' <<< "$docker_names"; then
             if docker exec sandbox-postgres pg_isready -q 2>/dev/null; then
                 check_pass "Postgres container healthy"
             else
@@ -294,8 +296,9 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
         fi
 
         # 19. Redis container healthy
-        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^sandbox-redis$'; then
-            if docker exec sandbox-redis redis-cli ping 2>/dev/null | grep -q PONG; then
+        if grep -q '^sandbox-redis$' <<< "$docker_names"; then
+            redis_pong="$(docker exec sandbox-redis redis-cli ping 2>/dev/null || true)"
+            if grep -q PONG <<< "$redis_pong"; then
                 check_pass "Redis container healthy"
             else
                 check_fail "Redis container running but not responding"
@@ -305,9 +308,9 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
         fi
 
         # 20. Postgres on correct port (5433)
-        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^sandbox-postgres$'; then
+        if grep -q '^sandbox-postgres$' <<< "$docker_names"; then
             pg_port="$(docker port sandbox-postgres 5432 2>/dev/null || true)"
-            if echo "$pg_port" | grep -q "5433"; then
+            if grep -q "5433" <<< "$pg_port"; then
                 check_pass "Postgres mapped to port 5433"
             else
                 check_fail "Postgres port mapping unexpected: ${pg_port:-none}"
@@ -317,9 +320,9 @@ elif [ "${DEVKIT_TIER:-}" = "T1" ]; then
         fi
 
         # 21. Redis on correct port (6380)
-        if docker ps --format '{{.Names}}' 2>/dev/null | grep -q '^sandbox-redis$'; then
+        if grep -q '^sandbox-redis$' <<< "$docker_names"; then
             redis_port="$(docker port sandbox-redis 6379 2>/dev/null || true)"
-            if echo "$redis_port" | grep -q "6380"; then
+            if grep -q "6380" <<< "$redis_port"; then
                 check_pass "Redis mapped to port 6380"
             else
                 check_fail "Redis port mapping unexpected: ${redis_port:-none}"
