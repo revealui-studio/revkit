@@ -43,7 +43,7 @@
 │          wslmount                                                     │
 │                                                                       │
 │ Problem: Systemd warning appears                                     │
-│ Fix:     Use 'wsls' instead of 'wsl -d Ubuntu'                       │
+│ Fix:     Use 'wsls' instead of 'wsl -d <distro>'                     │
 │          (Warning is false positive - systemd works fine)            │
 │                                                                       │
 │ Problem: Functions not working                                       │
@@ -70,7 +70,7 @@
 │ 💡 PRO TIPS                                                          │
 ├──────────────────────────────────────────────────────────────────────┤
 │ • Sandbox drive auto-mounts at Windows startup (Scheduled Task)         │
-│ • Always use 'wsls' instead of 'wsl -d Ubuntu' to avoid warnings    │
+│ • Always use 'wsls' instead of 'wsl -d <distro>' to avoid warnings  │
 │ • 'wslr' handles everything - shutdown, mount, restart               │
 │ • Sandbox drive is 916GB ext4 optimized for development                 │
 │ • Systemd timeout set to 30s in /etc/wsl.conf                       │

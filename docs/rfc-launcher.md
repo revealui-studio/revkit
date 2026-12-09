@@ -10,7 +10,7 @@ When `claude` runs on the **Windows host** and operates on the WSL filesystem,
 every shell command it issues is wrapped:
 
 ```
-wsl.exe -d Ubuntu -- bash -lc '<arbitrary command>'
+wsl.exe -d <distro> -- bash -lc '<arbitrary command>'
 ```
 
 That wrapper breaks permissions two ways:
