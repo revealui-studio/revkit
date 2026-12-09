@@ -10,7 +10,7 @@
 | `Mount-WSLDev` | `wslmount` | Mount Sandbox SSD to WSL |
 | `Get-WSLMounts` | `wslmounts` | Show all WSL mounted drives |
 | `Sync-RevealUIToWindows` | `wslsync` | Mirror WSL project to Windows |
-| `Get-Secret` | `secret` | Retrieve secrets via passage |
+| `Get-Secret` | `secret` | Retrieve secrets via revvault |
 | `Show-WSLHelp` | `wslhelp` | Open this reference |
 
 ## Task Scheduler Commands (elevated)
@@ -36,7 +36,7 @@
 ```powershell
 wsls                    # Clean start (no warnings)
 Start-WSL -NoFilter     # See all output
-wsl -d Ubuntu          # Direct start (may show warnings)
+wsl -d <distro>        # Direct start of a named distro (may show warnings)
 ```
 
 ### Restart WSL
@@ -115,7 +115,7 @@ cd /mnt/sandbox       # Sandbox drive root
 ### WSL Won't Start
 ```powershell
 wsl --shutdown
-wsl --unregister Ubuntu  # DESTRUCTIVE - backup first!
+wsl --unregister <distro>  # DESTRUCTIVE - backup first!
 ```
 
 ### Sandbox Drive Not Mounted

@@ -9,8 +9,6 @@ function Mount-WSLDev {
         All mount logic is inline. No external script dependency. When run without elevation,
         self-elevates via pwsh.exe with module discovery. Includes WSL readiness polling,
         retry loop for wsl --mount, and block device wait.
-    .ALIASES
-        Mount-Sandbox
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([void])]

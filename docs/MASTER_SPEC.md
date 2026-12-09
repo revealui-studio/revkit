@@ -242,17 +242,36 @@ Tracked in MASTER_PLAN's Owner Action Queue.
 
 ## PowerShell surface (`RevealUI.RevStation` module)
 
-| Cmdlet | Purpose |
-|---|---|
-| `Mount-WSLDev` | Mount the sandbox/forge drive into WSL via `wsl --mount` |
-| `Sync-RevealUIToWindows` | One-shot mirror of the WSL RevealUI tree to a Windows path (manual / `wslsync` alias) |
-| `Compact-VHDx` | Compact the WSL ext4.vhdx file to reclaim disk |
-| `Register-VHDxCompactTask` | Install scheduled task to compact VHDx weekly |
+Exported cmdlets and aliases (from `RevealUI.RevStation.psd1`):
+
+| Cmdlet | Alias | Purpose |
+|---|---|---|
+| `Start-WSL` | `wsls` | Start the configured WSL distro (filtered output unless `-NoFilter`) |
+| `Restart-WSL` | `wslr` | Shut down and restart WSL |
+| `Get-WSLStatus` | `wslstat` | Check WSL and Sandbox drive status |
+| `Mount-WSLDev` | `wslmount` | Find the Sandbox SSD by serial, attach it to WSL, and mount it at `/mnt/sandbox` |
+| `Get-WSLMounts` | `wslmounts` | Show WSL mounted drives |
+| `Sync-RevealUIToWindows` | `wslsync` | Fast-forward the Windows RevealUI git clone from origin (`git pull --ff-only`) |
+| `Get-Secret` | `secret` | Retrieve a secret from revvault (needs `-AsPlainText` or `-AsSecureString`) |
+| `Show-WSLHelp` | `wslhelp` | Open the module quick reference (`docs/WSL-QuickReference.md` in the module) |
+| `Find-RevealUIDrive` | none | Find the RevealUI root that holds the module |
+| `Register-DevMountTask` | none | Register the `WSL-Mount-DevDrive` auto-mount scheduled task (elevated) |
+| `Unregister-DevMountTask` | none | Remove the `WSL-Mount-DevDrive` auto-mount scheduled task (elevated) |
+
+The distro used by `wsls`, `wslr`, `secret`, `wslstat`, `wslmounts`, and
+`Mount-WSLDev` comes from `REVEALUI_WSL_DISTRO` or the gitignored
+`wsl-distro.local` file next to the module. There is no built-in default.
 
 Module discovery: profile chain in `C:\Program Files\PowerShell\7\profile.ps1` →
 sources `~\.config\shell\profile.ps1` → loads RevealUI.RevStation when E:
-connected. The VHDx helpers ship at `shell/compact-vhdx.ps1` +
-`shell/Register-VHDxCompactTask.ps1`.
+connected.
+
+Related PowerShell scripts that are not part of the module (they ship under `shell/`):
+
+| Script | Purpose |
+|---|---|
+| `shell/compact-vhdx.ps1` | Compact the WSL ext4.vhdx file to reclaim disk |
+| `shell/Register-VHDxCompactTask.ps1` | Install the `WSL-VHDx-Compact` scheduled task |
 
 ---
 
