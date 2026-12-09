@@ -68,9 +68,20 @@ any index.
 
 ## Canonical clone list
 
-`agency`, `demo-offline-sync`, `revealui`, `revealui-jv`, `revcon`, `revdev`,
-`revkit`, `revskills`, `revvault`, `status`. Edit `CANONICAL_CLONES` in the
-script when the fleet gains or retires a repo.
+`agency`, `demo-offline-sync`, `revealui`, `revcon`, `revdev`, `revkit`,
+`revskills`, `revvault`, `status`. Edit `CANONICAL_CLONES` in the script when
+the fleet gains or retires a repo.
+
+Extra canonical clones, if any, are read from `FLEET_TIDY_EXTRA_CLONES`
+(names separated by spaces or commas) or from the untracked local config file
+`${XDG_CONFIG_HOME:-$HOME/.config}/revealfleet/fleet-tidy-extra-clones` (one
+name per line, `#` comments allowed); none by default. A symlinked config file
+or config directory is refused. Each extra name must match
+`[a-z0-9][a-z0-9._-]*`, must not be `.` or `..` or contain `..`, is at most
+64 characters, and at most 20 extra names are accepted. A bad name is refused
+with `EXTRA_CLONE_NAME_FAIL` (exit 2) before anything is scanned. Extra clones get
+the same checks as the built-in ones, with base branch `test`. A top-level git
+clone that is not listed is reported only and never moved.
 
 ## Tests
 

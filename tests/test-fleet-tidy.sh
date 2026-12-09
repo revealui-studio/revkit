@@ -207,10 +207,10 @@ fi
 
 # 8. stray top-level git clone: report only
 new_fleet
-mkrepo "$F/revealui-jv-restored"
-old "$F/revealui-jv-restored"
+mkrepo "$F/stray-restored"
+old "$F/stray-restored"
 run_tool --apply
-if [ -d "$F/revealui-jv-restored/.git" ] && has "top-level git clone revealui-jv-restored is not in the canonical list"; then
+if [ -d "$F/stray-restored/.git" ] && has "top-level git clone stray-restored is not in the canonical list"; then
   pass "stray top-level git clone reported, not parked"
 else
   fail "stray git clone handling: $OUT"
@@ -451,6 +451,129 @@ if [ "$RC" -eq 0 ] && has "idle threshold: 48h"; then
 else
   fail "0048: rc=$RC $OUT"
 fi
+
+# 20. extra canonical clones: default none, FLEET_TIDY_EXTRA_CLONES, local config file
+new_fleet
+unset FLEET_TIDY_EXTRA_CLONES XDG_CONFIG_HOME || true
+mkrepo "$F/extra-clone-fixture"
+run_tool
+if [ "$RC" -eq 0 ] && has "top-level git clone extra-clone-fixture is not in the canonical list" \
+  && hasnt "OK       extra-clone-fixture/ (canonical clone)"; then
+  pass "default: no extra canonical clones (fixture clone is reported, not canonical)"
+else
+  fail "default extra clones: rc=$RC $OUT"
+fi
+run_tool --apply
+if [ -d "$F/extra-clone-fixture/.git" ] && [ ! -e "$F/_parked/tidy-$TODAY/extra-clone-fixture" ]; then
+  pass "default: unlisted git clone is never moved by apply"
+else
+  fail "unlisted git clone moved: $OUT"
+fi
+
+FLEET_TIDY_EXTRA_CLONES=extra-clone-fixture run_tool
+if [ "$RC" -eq 0 ] && has "OK       extra-clone-fixture/ (canonical clone)" \
+  && hasnt "top-level git clone extra-clone-fixture is not in the canonical list"; then
+  pass "FLEET_TIDY_EXTRA_CLONES adds an extra canonical clone"
+else
+  fail "env extra clone: rc=$RC $OUT"
+fi
+FLEET_TIDY_EXTRA_CLONES="other-fixture, extra-clone-fixture" run_tool
+if [ "$RC" -eq 0 ] && has "OK       extra-clone-fixture/ (canonical clone)"; then
+  pass "FLEET_TIDY_EXTRA_CLONES accepts comma and space separators"
+else
+  fail "env comma separators: rc=$RC $OUT"
+fi
+
+mkdir -p "$HOME/.config/revealfleet"
+printf '# local extra clones\n\nextra-clone-fixture\n' > "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+run_tool
+if [ "$RC" -eq 0 ] && has "OK       extra-clone-fixture/ (canonical clone)"; then
+  pass "local config file adds an extra canonical clone (comments and blank lines ignored)"
+else
+  fail "local config extra clone: rc=$RC $OUT"
+fi
+mkdir -p "$T/xdg/revealfleet"
+printf 'extra-clone-fixture\n' > "$T/xdg/revealfleet/fleet-tidy-extra-clones"
+rm -f "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+XDG_CONFIG_HOME="$T/xdg" run_tool
+if [ "$RC" -eq 0 ] && has "OK       extra-clone-fixture/ (canonical clone)"; then
+  pass "XDG_CONFIG_HOME selects the local config file"
+else
+  fail "XDG config extra clone: rc=$RC $OUT"
+fi
+rm -rf "$T/xdg"
+
+# 21. extra canonical clones: bad names and symlinked config are refused (exit 2)
+bad_case() {
+  # $1 label, rest: env assignments handled by caller
+  local label="$1"
+  before="$(snapshot)"
+  shift
+  "$@"
+  if [ "$RC" -eq 2 ] && has "REFUSED: EXTRA_CLONE_" && [ "$before" = "$(snapshot)" ]; then
+    pass "bad extra clone refused: $label"
+  else
+    fail "bad extra clone not refused ($label): rc=$RC $OUT"
+  fi
+}
+bad_env() { FLEET_TIDY_EXTRA_CLONES="$1" run_tool; }
+bad_env "../escape";      bad_case "slash and dot-dot"
+bad_env "a/b";            bad_case "slash"
+bad_env "..";             bad_case "dot-dot"
+bad_env "a..b";           bad_case "embedded dot-dot"
+bad_env "-lead";          bad_case "leading dash"
+bad_env "Upper";          bad_case "uppercase"
+mkdir -p "$HOME/.config/revealfleet"
+printf 'tab\there\n' > "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+run_tool; bad_case "whitespace inside a name (local config)"
+rm -f "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+bad_env "$(printf 'ctl\001x')";  bad_case "control character"
+bad_env "$(printf 'a%.0s' $(seq 1 65))"; bad_case "65 characters"
+bad_env "_work";          bad_case "layout folder name"
+many=""; for i in $(seq 1 21); do many="$many c$i"; done
+bad_env "$many";          bad_case "21 extra names"
+XDG_CONFIG_HOME="relative/config" run_tool; bad_case "relative XDG_CONFIG_HOME"
+
+mkdir -p "$HOME/.config/revealfleet"
+printf 'extra-clone-fixture\n../bad\n' > "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+before="$(snapshot)"
+run_tool
+if [ "$RC" -eq 2 ] && has "REFUSED: EXTRA_CLONE_NAME_FAIL" && has "local extra-clones config" && [ "$before" = "$(snapshot)" ]; then
+  pass "bad name in the local config file refused (exit 2), nothing changed"
+else
+  fail "bad name in local config: rc=$RC $OUT"
+fi
+rm -f "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+printf 'extra-clone-fixture\n' > "$T/elsewhere-clones"
+ln -s "$T/elsewhere-clones" "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+before="$(snapshot)"
+run_tool
+if [ "$RC" -eq 2 ] && has "REFUSED: EXTRA_CLONE_CONFIG_SYMLINK_FAIL" && [ "$before" = "$(snapshot)" ]; then
+  pass "symlinked local config file refused (exit 2), not followed"
+else
+  fail "symlinked config: rc=$RC $OUT"
+fi
+rm -f "$HOME/.config/revealfleet/fleet-tidy-extra-clones"
+rmdir "$HOME/.config/revealfleet"
+mkdir -p "$T/realcfg"; printf 'extra-clone-fixture\n' > "$T/realcfg/fleet-tidy-extra-clones"
+ln -s "$T/realcfg" "$HOME/.config/revealfleet"
+run_tool
+if [ "$RC" -eq 2 ] && has "REFUSED: EXTRA_CLONE_CONFIG_SYMLINK_FAIL"; then
+  pass "symlinked config directory refused (exit 2), not followed"
+else
+  fail "symlinked config dir: rc=$RC $OUT"
+fi
+rm -f "$HOME/.config/revealfleet"
+
+# a top-level symlink whose name is an extra clone is not followed
+ln -s "$F/extra-clone-fixture" "$F/extra-link"
+FLEET_TIDY_EXTRA_CLONES=extra-link run_tool --apply
+if [ -L "$F/extra-link" ] && has "top-level symlink extra-link" && hasnt "OK       extra-link/ (canonical clone)"; then
+  pass "top-level symlink named as an extra clone is reported, not followed"
+else
+  fail "symlink extra clone: rc=$RC $OUT"
+fi
+unset FLEET_TIDY_EXTRA_CLONES || true
 
 # 16. static safety checks on the tool source
 if grep -nE '(^|[^[:alnum:]_-])(rm|rmdir|unlink|sudo|shred)([[:space:]]|$)' "$TOOL" | grep -vE '^[0-9]+:[[:space:]]*#' | grep -q .; then

@@ -33,6 +33,17 @@
 #   FLEET_TIDY_IDLE_HOURS    idle threshold for parking (default 48, min 24,
 #                            max 8760, base-10 digits only)
 #   FLEET_TIDY_ARCHIVE_DAYS  age for the _parked archive report (default 30)
+#   FLEET_TIDY_EXTRA_CLONES  extra canonical clone names, separated by spaces or
+#                            commas (default none)
+#
+# Extra canonical clones can also be listed, one name per line (# comments and
+# blank lines ignored), in an untracked local config file:
+#   ${XDG_CONFIG_HOME:-$HOME/.config}/revealfleet/fleet-tidy-extra-clones
+# A missing file means no extra clones. A symlinked config file or config
+# directory is refused. Every extra name must match [a-z0-9][a-z0-9._-]*, must
+# not be "." or "..", is at most 64 characters, and at most 20 extra names are
+# accepted; anything else is refused (exit 2) before anything is scanned. Extra
+# clones get the same checks as the built-in ones, with base branch test.
 #
 # Exit codes: 0 ok, 1 usage error or an apply action failed, 2 refused
 # (fleet root missing, symlinked, or not $HOME/revealfleet).
@@ -55,7 +66,6 @@ CANONICAL_CLONES=(
   agency
   demo-offline-sync
   revealui
-  revealui-jv
   revcon
   revdev
   revkit
@@ -159,6 +169,85 @@ in_list() {
   for x in "$@"; do [ "$x" = "$needle" ] && return 0; done
   return 1
 }
+
+# ---------------------------------------------------------------------------
+# Extra canonical clones: FLEET_TIDY_EXTRA_CLONES and an untracked local file.
+# ---------------------------------------------------------------------------
+EXTRA_CLONE_NAME_MAX=64
+EXTRA_CLONE_COUNT_MAX=20
+EXTRA_CLONE_COUNT=0
+
+add_extra_clone() {
+  # $1 candidate name, $2 source label for messages
+  local n="$1" src="$2"
+  if [ -z "$n" ]; then
+    refuse "EXTRA_CLONE_NAME_FAIL empty name in $src"
+  fi
+  if [ "${#n}" -gt "$EXTRA_CLONE_NAME_MAX" ]; then
+    refuse "EXTRA_CLONE_NAME_FAIL name longer than $EXTRA_CLONE_NAME_MAX characters in $src"
+  fi
+  case "$n" in
+    .|..) refuse "EXTRA_CLONE_NAME_FAIL $(show "$n") in $src is not a clone name" ;;
+    *..*) refuse "EXTRA_CLONE_NAME_FAIL $(show "$n") in $src contains .." ;;
+  esac
+  if [[ ! "$n" =~ ^[a-z0-9][a-z0-9._-]*$ ]]; then
+    refuse "EXTRA_CLONE_NAME_FAIL $(show "$n") in $src must match [a-z0-9][a-z0-9._-]* (no slash, no uppercase, no spaces)"
+  fi
+  if in_list "$n" "${LAYOUT_DIRS[@]}"; then
+    refuse "EXTRA_CLONE_NAME_FAIL $(show "$n") in $src is a layout folder, not a clone"
+  fi
+  if in_list "$n" "${CANONICAL_CLONES[@]}"; then
+    return 0
+  fi
+  EXTRA_CLONE_COUNT=$((EXTRA_CLONE_COUNT + 1))
+  if [ "$EXTRA_CLONE_COUNT" -gt "$EXTRA_CLONE_COUNT_MAX" ]; then
+    refuse "EXTRA_CLONE_COUNT_FAIL more than $EXTRA_CLONE_COUNT_MAX extra clone names"
+  fi
+  CANONICAL_CLONES+=("$n")
+}
+
+# Environment: names separated by spaces, commas, or both.
+if [ -n "${FLEET_TIDY_EXTRA_CLONES:-}" ]; then
+  extra_env="${FLEET_TIDY_EXTRA_CLONES//,/ }"
+  set -f
+  # shellcheck disable=SC2086
+  for extra_tok in $extra_env; do
+    set +f
+    add_extra_clone "$extra_tok" "FLEET_TIDY_EXTRA_CLONES"
+    set -f
+  done
+  set +f
+  unset extra_env extra_tok
+fi
+
+# Local config file (untracked, outside the repo).
+if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+  case "$XDG_CONFIG_HOME" in
+    /*) EXTRA_CFG_DIR="$XDG_CONFIG_HOME/revealfleet" ;;
+    *) refuse "EXTRA_CLONE_CONFIG_FAIL XDG_CONFIG_HOME is not an absolute path" ;;
+  esac
+else
+  EXTRA_CFG_DIR="$HOME_REAL/.config/revealfleet"
+fi
+EXTRA_CFG="$EXTRA_CFG_DIR/fleet-tidy-extra-clones"
+if [ -L "$EXTRA_CFG_DIR" ]; then
+  refuse "EXTRA_CLONE_CONFIG_SYMLINK_FAIL config directory $EXTRA_CFG_DIR is a symlink"
+fi
+if [ -L "$EXTRA_CFG" ]; then
+  refuse "EXTRA_CLONE_CONFIG_SYMLINK_FAIL config file $EXTRA_CFG is a symlink"
+fi
+if [ -e "$EXTRA_CFG" ]; then
+  [ -f "$EXTRA_CFG" ] || refuse "EXTRA_CLONE_CONFIG_FAIL $EXTRA_CFG is not a regular file"
+  [ -r "$EXTRA_CFG" ] || refuse "EXTRA_CLONE_CONFIG_FAIL $EXTRA_CFG is not readable"
+  while IFS= read -r extra_line || [ -n "$extra_line" ]; do
+    extra_line="${extra_line#"${extra_line%%[![:space:]]*}"}"
+    extra_line="${extra_line%"${extra_line##*[![:space:]]}"}"
+    [ -z "$extra_line" ] && continue
+    case "$extra_line" in '#'*) continue ;; esac
+    add_extra_clone "$extra_line" "the local extra-clones config"
+  done < "$EXTRA_CFG"
+  unset extra_line
+fi
 
 # Newest mtime (epoch seconds) in a tree, without following symlinks.
 newest_mtime() {
@@ -502,7 +591,7 @@ for name in "${CANONICAL_CLONES[@]}"; do
     finding "$name: no local $base branch; no branch deletion in this clone"
     on_base=0
   fi
-  if "${GIT[@]}" -C "$clone" rev-parse --is-shallow-repository 2>/dev/null | grep -qx true; then
+  if [ "$("${GIT[@]}" -C "$clone" rev-parse --is-shallow-repository 2>/dev/null || true)" = true ]; then
     finding "$name: shallow clone; no branch deletion in this clone"
     on_base=0
   fi
