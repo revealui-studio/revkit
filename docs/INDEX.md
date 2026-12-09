@@ -24,6 +24,7 @@ optimization, editor configs.
 - [`client-name-public-github.md`](./client-name-public-github.md). Public client-name defense: secret-backed scanner plus watchlist gate.
 - [`rfc-launcher.md`](./rfc-launcher.md). The `rfc` secure Claude launcher
 - [`rfx-launcher.md`](./rfx-launcher.md). The `rfx` Codex launcher, and the audit-storm sweeper's agent-ancestor skip.
+- [`fleet-tidy.md`](./fleet-tidy.md). The `fleet-tidy` fleet tree layout check (dry run by default; parks idle staging and runs `git branch -d` on merged branches only with `--apply`).
 - [`tier-capabilities.md`](./tier-capabilities.md). T0/T1 (sandbox-drive) capabilities
 - [`WSL-QuickReference.md`](./WSL-QuickReference.md) + [`WSL-CheatSheet.txt`](./WSL-CheatSheet.txt). WSL ops
 - [`windows-terminal-profiles.sample.json`](./windows-terminal-profiles.sample.json). Optional WT profile fragment (merge; do not overwrite user settings)
