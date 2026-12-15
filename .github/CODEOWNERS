@@ -7,3 +7,9 @@
 /SECURITY.md @joshua-v-dev @RevealUIStudio
 /scripts/security-review-eval/ @joshua-v-dev @RevealUIStudio
 /shell/shellrc.d/60-license.sh @joshua-v-dev @RevealUIStudio
+
+# One version matrix: the matrix, its rule, the checker and the generated env stay under owner review.
+/.revealui/version-matrix.json @joshua-v-dev @RevealUIStudio
+/.revealui/content/rules/single-version-matrix.md @joshua-v-dev @RevealUIStudio
+/scripts/version-matrix/ @joshua-v-dev @RevealUIStudio
+/fleet-versions.env @joshua-v-dev @RevealUIStudio

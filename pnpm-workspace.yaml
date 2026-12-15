@@ -1,0 +1,6 @@
+# pnpm 12 settings live here, not in package.json.
+engineStrict: true
+strictDepBuilds: true
+# Every dependency that runs an install script must be listed here with true or
+# false and a comment naming the review. None of the checker's dependencies run one.
+allowBuilds: {}

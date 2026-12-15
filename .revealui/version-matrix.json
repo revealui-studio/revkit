@@ -1,0 +1,522 @@
+{
+  "schema": "revealfleet.version-matrix/1",
+  "status": "v1, wave 0 (FDE, 2026-12-14). Node 26.15.0 and pnpm 12.29.0 set by Joshua 2026-12-14 9:27 AM ET. Home: revealui-studio/revkit, branch test, path .revealui/version-matrix.json",
+  "supersedes": "revealui-studio/revkit fleet-versions.env (4 keys). That file becomes generated output of this one.",
+  "policy": {
+    "never_downgrade": "No tool, runtime, action or dependency may be moved to an older version or older major to clear a blocker. Fix by upgrading or replacing the blocker. A repo found above a target means the target is raised, not the repo lowered. The checker fails any PR whose pin is lower than the base branch pin and any matrix PR that lowers a version.",
+    "targets_from": "Node and pnpm: Joshua 2026-12-14 9:27 AM ET (Node 26.15.0, pnpm 12.29.0). Everything else: fleet maximum found in use on 2026-12-14 (never lower than any repo).",
+    "pnpm": "pnpm 12 only. Strict lifecycle script defaults stay on (strictDepBuilds true, allowBuilds reviewed per package). Never pin pnpm 10.",
+    "package_manager_only": "pnpm only. No npm, npx, or corepack in scripts, workflows, Dockerfiles, runbooks.",
+    "integration_branch": "test. main is updated only by a pull request from test.",
+    "action_pins": "Every third-party action is pinned to a full commit SHA with the tag in a trailing comment.",
+    "dependabot": "Dependabot only. No Renovate. No ignore rule that blocks semver-major updates for any tool listed here.",
+    "exemptions": "Only through the exemptions array below, each with a reason and an expiry date. No permanent exemptions.",
+    "ci_test_legs": "revvault macOS and Windows test legs run only on pushes to test and main, never on every pull request (Joshua 2026-12-14 9:27 AM ET). The workflow change lands in revvault's wave 3 bundle. The Linux leg keeps running on every pull request.",
+    "advisory_until_wave_6": "The version-matrix check is advisory (not a required status) until wave 6 flips it to required per repo.",
+    "single_matrix": "There is exactly one version matrix for RevealFleet: this file. Every repo reads it or is generated from it. A second matrix, a version manager config or a copy of this file in any repo fails the check. Locked by lock below (Joshua 2026-12-14 9:44 AM ET)."
+  },
+  "lock": {
+    "single_matrix": true,
+    "matrix_file": ".revealui/version-matrix.json",
+    "matrix_repo": "revealui-studio/revkit",
+    "rule_file": ".revealui/content/rules/single-version-matrix.md",
+    "owners_file": ".github/CODEOWNERS",
+    "protected_paths": [
+      ".revealui/version-matrix.json",
+      ".revealui/content/rules/single-version-matrix.md",
+      ".github/CODEOWNERS",
+      "scripts/version-matrix",
+      "fleet-versions.env"
+    ],
+    "rules": [
+      "exact-pins-equal-matrix",
+      "generated-files-match-matrix",
+      "lock-intact",
+      "lock-not-weakened",
+      "never-downgrade",
+      "no-npm-or-corepack",
+      "pins-at-or-above-matrix",
+      "single-matrix-file"
+    ],
+    "generated_files": [
+      {
+        "path": "fleet-versions.env",
+        "profile": "fleet-env",
+        "required_in_matrix_repo": true
+      },
+      {
+        "path": "scripts/ci/tool-versions.env",
+        "profile": "gitleaks-tool-versions"
+      }
+    ],
+    "note": "lock.rules must equal the rule ids in scripts/version-matrix/lib/lock.ts. Weakening any part of lock fails on a pull request and cannot be exempted. Every protected path is owned in CODEOWNERS only by the owners of CODEOWNERS itself (the owner set), a pull request may not add an owner to a protected path, and the ruleset (wave 6) requires code owner review."
+  },
+  "runtimes": {
+    "node": {
+      "target": "26.15.0",
+      "major": 26,
+      "rule": "exact",
+      "in_use_max": "26.14.0 (revdev, revskills, revcon, revvault CI, demo-offline-sync test)",
+      "latest_seen": "26.15.0",
+      "decision": "Joshua set 26.15.0 on 2026-12-14 9:27 AM ET (raised from 26.14.0). Raising again is one matrix PR."
+    },
+    "pnpm": {
+      "target": "12.29.0",
+      "major": 12,
+      "rule": "exact",
+      "in_use_max": "12.25.1 (revdev, revskills)",
+      "latest_seen": "12.29.0",
+      "decision": "Joshua set 12.29.0 on 2026-12-14 9:27 AM ET (raised from 12.25.1). Raising again is one matrix PR."
+    },
+    "typescript": {
+      "target": "7.0.2",
+      "rule": "exact",
+      "in_use_max": "7.0.2",
+      "latest_seen": "7.0.2",
+      "note": "revealui catalog and packages/ts-strada are on 6.0.3. That is below target and must be raised, see DRIFT.md blocker B-TS."
+    },
+    "tsx": {
+      "target": "4.23.15",
+      "rule": "floor",
+      "in_use_max": "4.23.15 (revdev)",
+      "latest_seen": "4.23.16",
+      "note": "Old matrix said 4.19.2, which is below what the fleet already runs. Raised."
+    },
+    "go": {
+      "target": "1.26.12",
+      "rule": "exact",
+      "in_use_max": "1.26 (revdev apps/console Dockerfile golang:1.26); go.mod says 1.25.12",
+      "latest_seen": "1.27.5"
+    },
+    "rust": {
+      "target": "1.100.1",
+      "rule": "exact",
+      "in_use_max": "floating stable (CI) resolves to 1.100.1; revvault Dockerfile rust:1.95",
+      "latest_seen": "1.100.1 (2026-11-25)",
+      "msrv_floor": "1.88 (revvault Cargo.toml rust-version)",
+      "note": "Replace floating stable and rust:1.95 with the exact version."
+    },
+    "postgres": {
+      "target_major": 18,
+      "rule": "major",
+      "in_use_max": "18 (two revealui workflow service images)",
+      "others": "16 (revealui compose, devcontainer, CI pgvector images, revforge, starter-kit), 17 (revkit sandbox, demo-offline-sync)",
+      "note": "PG18 cutover workstream owns the database move. Neon stays read only, Electric stays at 0, never start Electric 1.0.17 (Dec 9 hold)."
+    },
+    "electric_service": {
+      "target": "HOLD",
+      "note": "demo-offline-sync infra pins electricsql/electric:1.0.17 and revealui devcontainer uses electricsql/electric:latest. Record only. No bump or start until the hold is lifted."
+    }
+  },
+  "node_ecosystem_tools": {
+    "@biomejs/biome": {
+      "target": "2.5.3",
+      "rule": "exact",
+      "in_use_max": "2.5.3 (revmind, agency)",
+      "latest_seen": "2.6.11"
+    },
+    "vitest": {
+      "target": "5.1.0",
+      "rule": "floor",
+      "in_use_max": "5.1.0 (revskills)",
+      "latest_seen": "5.1.2",
+      "note": "revealui and revdev are on ^4.1.x, below target."
+    },
+    "vite": {
+      "target": "8.2.6",
+      "rule": "floor",
+      "in_use_max": "8.2.6 (revvault frontend)",
+      "latest_seen": "8.4.3"
+    },
+    "turbo": {
+      "target": "2.10.4",
+      "rule": "floor",
+      "in_use_max": "2.10.4 (revealui)",
+      "latest_seen": "2.11.14"
+    },
+    "next": {
+      "target": "16.4.6",
+      "rule": "floor",
+      "in_use_max": "16.4.6 (revealui)",
+      "latest_seen": "16.5.1"
+    },
+    "react": {
+      "target": "19.2.9",
+      "rule": "floor",
+      "in_use_max": "19.2.9 (revealui)",
+      "latest_seen": "19.3.1"
+    },
+    "react-dom": {
+      "target": "19.2.9",
+      "rule": "floor",
+      "in_use_max": "19.2.9 (revealui)",
+      "latest_seen": "19.3.1"
+    },
+    "tailwindcss": {
+      "target": "4.3.2",
+      "rule": "floor",
+      "in_use_max": "4.3.2",
+      "latest_seen": "4.3.5"
+    },
+    "drizzle-orm": {
+      "target": "0.45.2",
+      "rule": "floor",
+      "in_use_max": "0.45.2 (revealui)",
+      "latest_seen": "0.45.4"
+    },
+    "drizzle-kit": {
+      "target": "0.31.10",
+      "rule": "floor",
+      "in_use_max": "0.31.10 (revealui)",
+      "latest_seen": "0.31.11"
+    },
+    "zod": {
+      "target": "4.6.7",
+      "rule": "floor",
+      "in_use_max": "4.6.7 (revskills)",
+      "latest_seen": "4.6.7"
+    },
+    "hono": {
+      "target": "4.13.11",
+      "rule": "floor",
+      "in_use_max": "4.13.11 (revealui)",
+      "latest_seen": "5.0.3",
+      "note": "Major 5 exists. Upgrade (do not hold at 4) in the tool alignment wave after a compatibility check."
+    },
+    "stripe": {
+      "target": "23.2.0",
+      "rule": "floor",
+      "in_use_max": "23.2.0 (revealui)",
+      "latest_seen": "23.3.0"
+    },
+    "@playwright/test": {
+      "target": "1.61.1",
+      "rule": "floor",
+      "in_use_max": "1.61.1 (revealui)",
+      "latest_seen": "1.66.0"
+    },
+    "jsdom": {
+      "target": "29.1.1",
+      "rule": "floor",
+      "in_use_max": "29.1.1 (revealui)",
+      "latest_seen": "31.3.0"
+    },
+    "@types/node": {
+      "target": "26.6.6",
+      "rule": "floor",
+      "in_use_max": "26.6.6 (revskills)",
+      "latest_seen": "26.6.12",
+      "note": "Should track the Node major (26). revealui, agency, revmind, revdev are on 25.x; the RevealUIStudio/studio nested package on 24.x."
+    },
+    "@tauri-apps/cli": {
+      "target": "2.11.4",
+      "rule": "floor",
+      "in_use_max": "2.11.4 (revdev)",
+      "latest_seen": "2.13.1"
+    },
+    "@tauri-apps/api": {
+      "target": "2.11.1",
+      "rule": "floor",
+      "in_use_max": "2.11.1 (revvault)",
+      "latest_seen": "2.13.0"
+    },
+    "@changesets/cli": {
+      "target": "3.0.3",
+      "rule": "floor",
+      "in_use_max": "3.0.3 (agency)",
+      "latest_seen": "3.2.0",
+      "note": "revealui is on ^2.31.0, below target."
+    },
+    "syncpack": {
+      "target": "14.3.1",
+      "rule": "floor",
+      "in_use_max": "14.3.1 (revealui)",
+      "latest_seen": "15.5.0"
+    },
+    "husky": {
+      "target": "9.1.7",
+      "rule": "floor",
+      "in_use_max": "9.1.7",
+      "latest_seen": "9.1.7"
+    },
+    "vercel": {
+      "target": "69.1.0",
+      "rule": "floor",
+      "minimum_for_node_26_prebuilt": "65.8.0",
+      "in_use_max": "52.2.1 (revealui)",
+      "latest_seen": "69.1.0",
+      "note": "Vercel's Node 26 announcement (2026-10-29) says prebuilt deployments need CLI 65.8.0 or later to deploy Node 26 functions. revealui ships prebuilt deployments on 52.2.1, so this is a forced upgrade in wave 1, not optional."
+    },
+    "@electric-sql/client": {
+      "target": "1.5.28",
+      "rule": "floor",
+      "in_use_max": "1.5.28 (revskills)",
+      "latest_seen": "1.5.28"
+    },
+    "@neondatabase/serverless": {
+      "target": "1.1.0",
+      "rule": "floor",
+      "in_use_max": "1.1.0 (revealui)",
+      "latest_seen": "1.2.2",
+      "note": "demo-offline-sync is on ^0.10.4, below target."
+    },
+    "pg": {
+      "target": "8.22.0",
+      "rule": "floor",
+      "in_use_max": "8.22.0 (revealui)",
+      "latest_seen": "8.23.1"
+    },
+    "yaml": {
+      "target": "2.9.1",
+      "rule": "floor",
+      "in_use_max": "2.9.1 (revkit checker)",
+      "latest_seen": "2.9.1",
+      "note": "Checker dependency: workflow, workspace, lockfile and compose parsing."
+    },
+    "smol-toml": {
+      "target": "1.9.1",
+      "rule": "floor",
+      "in_use_max": "1.9.1 (revkit checker)",
+      "latest_seen": "1.9.1",
+      "note": "Checker dependency: Cargo.toml and rust-toolchain.toml parsing."
+    },
+    "dockerfile-ast": {
+      "target": "0.7.1",
+      "rule": "floor",
+      "in_use_max": "0.7.1 (revkit checker)",
+      "latest_seen": "0.7.1",
+      "note": "Checker dependency: Dockerfile parsing."
+    },
+    "semver": {
+      "target": "7.8.6",
+      "rule": "floor",
+      "in_use_max": "7.8.6 (revkit checker)",
+      "latest_seen": "7.8.6",
+      "note": "Checker dependency: range floors."
+    },
+    "@types/semver": {
+      "target": "7.8.0",
+      "rule": "floor",
+      "in_use_max": "7.8.0 (revkit checker)",
+      "latest_seen": "7.8.0",
+      "note": "Checker dev dependency."
+    }
+  },
+  "ci_tools": {
+    "gitleaks": {
+      "target": "8.30.0",
+      "rule": "exact",
+      "in_use_max": "8.30.0 (9 repos, all agree)",
+      "sha256_linux_x64": "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e",
+      "sha256_source": "gitleaks_8.30.0_checksums.txt in the v8.30.0 release, gitleaks_8.30.0_linux_x64.tar.gz line"
+    },
+    "actionlint": {
+      "target": "UNKNOWN",
+      "note": "No repo pins it in a workflow or env key. Some bundles ran it from the box. Decide an owner and add a pin."
+    },
+    "runner_linux": {
+      "target": "ubuntu-latest",
+      "note": "RevealUIStudio/studio also uses ubuntu-24.04 in 8 workflows. Pick one label; matrix proposal is ubuntu-latest for everything except where a pinned image is required."
+    },
+    "macos_runners": {
+      "policy": "Only where a macOS artifact is built (release tags) or a required cross-platform test. No PR-time or scheduled macOS legs unless Joshua approves.",
+      "current": [
+        "revvault ci.yml test-cross-platform (every PR)",
+        "revvault tauri-build.yml (PR)",
+        "revealui system-tune-snapshot.yml (weekly)",
+        "revdev studio-release.yml and console-release.yml (tags)",
+        "revkit ci.yml bootstrap (non-PR)"
+      ],
+      "revvault_test_legs": "macOS and Windows legs only on push to test and main, not on pull requests (Joshua 2026-12-14 9:27 AM ET)."
+    }
+  },
+  "github_actions": [
+    {
+      "name": "actions/checkout",
+      "sha": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "tag": "v7.0.1",
+      "seen_in": "revforge, RevealUIStudio/studio"
+    },
+    {
+      "name": "actions/setup-node",
+      "sha": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "tag": "v7.2.0",
+      "seen_in": "revforge"
+    },
+    {
+      "name": "pnpm/action-setup",
+      "sha": "73e46992e05b19abd31f2f3c20e0e7370d762115",
+      "tag": "v6.1.1",
+      "seen_in": "revforge; Analyst said pnpm 12 needs this or later"
+    },
+    {
+      "name": "actions/upload-artifact",
+      "sha": "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+      "tag": "v7.0.1",
+      "seen_in": "revealui, revdev"
+    },
+    {
+      "name": "actions/download-artifact",
+      "sha": "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+      "tag": "v8",
+      "seen_in": "revdev"
+    },
+    {
+      "name": "actions/github-script",
+      "sha": "3a2844b7e9c422d3c10d287c895573f7108da1b3",
+      "tag": "v9.0.0",
+      "seen_in": "several"
+    },
+    {
+      "name": "actions/cache/save",
+      "sha": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "tag": "v6.1.0",
+      "seen_in": "revkit"
+    },
+    {
+      "name": "actions/create-github-app-token",
+      "sha": "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+      "tag": "v3.4.0",
+      "seen_in": "revkit"
+    },
+    {
+      "name": "actions/dependency-review-action",
+      "sha": "a1d282b36b6f3519aa1f3fc636f609c47dddb294",
+      "tag": "v5",
+      "seen_in": "revealui, revdev"
+    },
+    {
+      "name": "actions/setup-go",
+      "sha": "924ae3a1cded613372ab5595356fb5720e22ba16",
+      "tag": "v6",
+      "seen_in": "revdev"
+    },
+    {
+      "name": "github/codeql-action (init, analyze)",
+      "sha": "54f647b7e1bb85c95cddabcd46b0c578ec92bc1a",
+      "tag": "v4.36.3",
+      "seen_in": "revvault, revcon"
+    },
+    {
+      "name": "docker/login-action",
+      "sha": "af1e73f918a031802d376d3c8bbc3fe56130a9b0",
+      "tag": "v4.4.0",
+      "seen_in": "revealui"
+    },
+    {
+      "name": "docker/build-push-action",
+      "sha": "53b7df96c91f9c12dcc8a07bcb9ccacbed38856a",
+      "tag": "v7.3.0",
+      "seen_in": "revealui"
+    },
+    {
+      "name": "docker/metadata-action",
+      "sha": "dc802804100637a589fabce1cb79ff13a1411302",
+      "tag": "v6.2.0",
+      "seen_in": "revealui"
+    },
+    {
+      "name": "docker/setup-buildx-action",
+      "sha": "bb05f3f5519dd87d3ba754cc423b652a5edd6d2c",
+      "tag": "v4.2.0",
+      "seen_in": "revealui"
+    },
+    {
+      "name": "dtolnay/rust-toolchain",
+      "sha": "29eef336d9b2848a0b548edc03f92a220660cdb8",
+      "tag": "stable (input toolchain must be the exact RUST version)",
+      "seen_in": "revdev, revvault"
+    },
+    {
+      "name": "swatinem/rust-cache",
+      "sha": "e18b497796c12c097a38f9edb9d0641fb99eee32",
+      "tag": "v2",
+      "seen_in": "revdev, revvault"
+    },
+    {
+      "name": "softprops/action-gh-release",
+      "sha": "718ea10b132b3b2eba29c1007bb80653f286566b",
+      "tag": "v3",
+      "seen_in": "revdev"
+    },
+    {
+      "name": "tauri-apps/tauri-action",
+      "sha": "1deb371b0cd8bd54025b384f1cd735e725c4060f",
+      "tag": "v1.0.0",
+      "seen_in": "revdev"
+    },
+    {
+      "name": "treosh/lighthouse-ci-action",
+      "sha": "3e7e23fb74242897f95c0ba9cabad3d0227b9b18",
+      "tag": "v12.6.2",
+      "seen_in": "revealui, agency"
+    },
+    {
+      "name": "ludeeus/action-shellcheck",
+      "sha": "00cae500b08a931fb5698e11e79bfbd38e612a38",
+      "tag": "2.0.0",
+      "seen_in": "revvault, revkit, revcon"
+    },
+    {
+      "name": "peaceiris/actions-gh-pages",
+      "sha": "84c30a85c19949d7eee79c4ff27748b70285e453",
+      "tag": "v4.1.0",
+      "seen_in": "status"
+    },
+    {
+      "name": "upptime/uptime-monitor",
+      "sha": "6d6c65660f4a6720cffa5aafa88e078441dea44c",
+      "tag": "v1.43.1",
+      "seen_in": "status"
+    }
+  ],
+  "containers": {
+    "node_image": {
+      "target": "node:26-alpine",
+      "note": "Replace node:24-alpine in 9 revealui Dockerfiles and typescript-node:24 in the devcontainer. Corepack is not a safe assumption on Node 26 images, see DRIFT.md B-COREPACK."
+    },
+    "go_image": {
+      "target": "golang:1.26.12-alpine"
+    },
+    "rust_image": {
+      "target": "rust:1.100.1-bookworm",
+      "note": "keep the sha256 digest pin; refresh the digest with the tag"
+    },
+    "package_manager_in_images": {
+      "rule": "No corepack and no npm. Node 26 images do not ship corepack (Node dropped it from 25). Install the pinned pnpm with a method that is not npm, verified by checksum, see DRIFT.md B-COREPACK."
+    }
+  },
+  "nix": {
+    "flake_node_attr": "nodejs_26",
+    "flake_pnpm_attr": "pnpm_12",
+    "note": "Verify the pinned nixpkgs carries pnpm_12 and nodejs_26 at 26.15.0 before the flake bump. Nix is not installed on the laptop WSL, so this must be verified in CI or on the box."
+  },
+  "exemptions": [],
+  "consumers": {
+    "node": [
+      "package.json engines.node (>=target) in every workspace package",
+      ".nvmrc (exact)",
+      ".node-version (exact)",
+      "workflow env NODE_VERSION and setup-node node-version",
+      "Dockerfile FROM node:<major>",
+      "flake.nix nodejs_<major>",
+      "devcontainer image tag",
+      "tsup/esbuild target (node26)",
+      "in-code constants (packages/cli validators/node-version.ts)",
+      "scaffold generators that emit versions into customer projects"
+    ],
+    "pnpm": [
+      "package.json packageManager (root only)",
+      "workflow PNPM_VERSION and pnpm/action-setup version (or omit and read packageManager)",
+      "Dockerfile pnpm install step",
+      "flake.nix pnpm_<major>",
+      "pnpm-workspace.yaml (settings home under pnpm 12)",
+      "scaffold generators"
+    ]
+  },
+  "checks": {
+    "design": "scripts/version-matrix/README.md",
+    "extractors": "parser per file kind (JSON, yaml, Dockerfile, TOML, Nix token lexer), no regex",
+    "home": ".revealui/version-matrix.json"
+  }
+}
