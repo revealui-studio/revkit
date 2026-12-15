@@ -54,3 +54,6 @@ backups/
 
 # Local private-leak pattern list (never commit). See scripts/check-no-private-leaks.sh.
 .private-leak-patterns.local
+
+# Node dependencies (version matrix checker)
+node_modules/

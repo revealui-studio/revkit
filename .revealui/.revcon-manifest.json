@@ -53,6 +53,10 @@
       "source": ".revealui/content/rules/secrets.md",
       "sha256": "79d09010deb767f582cbd0a28f12d6bf3a36cc44e2f4260a7fbaddd709318d68"
     },
+    "content/rules/single-version-matrix.md": {
+      "source": ".revealui/content/rules/single-version-matrix.md",
+      "sha256": "7dabaa62b0a3bdce8c04e8715f34ca67711385ce8c6d41d40ca49cc06fb207a4"
+    },
     "content/rules/temp-scripts.md": {
       "source": ".revealui/content/rules/temp-scripts.md",
       "sha256": "66a574826b46352275606d88a9854a0e63c39433a97a55c75f50ccc0f4862a15"

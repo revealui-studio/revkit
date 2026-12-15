@@ -95,6 +95,16 @@ revkit/
 
 See [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) for the full surface area + configuration model, and [`docs/MASTER_PLAN.md`](docs/MASTER_PLAN.md) for status + roadmap.
 
+## Version matrix
+
+The fleet toolchain is defined once, in `.revealui/version-matrix.json`. It sets the runtime (Node 26.15.0), the package manager (pnpm 12.29.0), build and test tools, language toolchains, CI action pins and container bases. There is exactly one matrix for the whole fleet: a second matrix, a version manager config or a copy of this file in any repo fails the check, and the rule is locked (`.revealui/content/rules/single-version-matrix.md`, CODEOWNERS on the protected files). Every repo reads from it or matches it.
+
+- Raising a version is one pull request to this file. Lowering a version is refused by the check: no tool or major is ever moved to an older one. Fix a blocker by upgrading or replacing the thing that blocks.
+- `fleet-versions.env` is generated from the JSON for shell and nix users. Do not edit it by hand: `pnpm env:generate` writes it and `pnpm env:check` verifies it.
+- Run the check on a repo from a revkit clone (after `pnpm install --frozen-lockfile`): `node scripts/version-matrix/check.ts --root <repo>`. Add `--pr --base <ref>` to also refuse any lowered pin. CI runs it through the org reusable workflow named `version-matrix-check`; it is advisory until each repo is clean.
+- Package manager scripts: pnpm only. Strict install-script handling stays on; each dependency that runs an install script is reviewed and listed in the repo's pnpm-workspace.yaml.
+- Exemptions need a reason and an expiry date and can never allow an older major. Details: `scripts/version-matrix/README.md`.
+
 ## License
 
 MIT

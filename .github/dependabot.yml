@@ -9,3 +9,13 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # The version matrix checker's own dependencies. No semver-major ignore: majors are raised, never held.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      npm:
+        patterns: ["*"]
