@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, lstatSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Source } from "./types.ts";
 
@@ -39,12 +39,26 @@ export function fsSource(root: string): Source {
       return cache;
     },
     read(path: string) {
+      // Open once with O_NOFOLLOW and check the opened descriptor, so the file
+      // that is checked is the file that is read (no check then use window, and
+      // a symlink is never followed). O_NONBLOCK keeps a FIFO from blocking the
+      // open; it has no effect on regular files.
+      let fd: number | null = null;
       try {
         const full = join(root, path);
-        if (!lstatSync(full).isFile()) return null;
-        return readFileSync(full, "utf8");
+        fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        if (!fstatSync(fd).isFile()) return null;
+        return readFileSync(fd, "utf8");
       } catch {
         return null;
+      } finally {
+        if (fd !== null) {
+          try {
+            closeSync(fd);
+          } catch {
+            // Closing a read-only descriptor cannot change the result.
+          }
+        }
       }
     },
   };
