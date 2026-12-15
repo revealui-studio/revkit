@@ -1,0 +1,4 @@
+# Machine specific values live in a local config, never in this repo.
+workbench.json
+workbench.local.json
+*.local.json

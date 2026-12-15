@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "distro": "example-distro",
+  "forbiddenDistros": ["example-forbidden-distro"],
+  "drives": [
+    {
+      "name": "example-archive",
+      "serial": "EXAMPLE-DISK-SERIAL",
+      "partitionGuid": "00000000-0000-0000-0000-000000000000",
+      "filesystemUuid": "00000000-0000-0000-0000-000000000001",
+      "label": "example-label",
+      "mountPoint": "/mnt/example-archive"
+    }
+  ],
+  "vault": {
+    "command": "revvault",
+    "allowedPathPrefixes": ["example/"]
+  },
+  "doctorCommand": "rf-doctor.sh",
+  "legacyAliases": false
+}
