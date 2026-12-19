@@ -1,10 +1,10 @@
 {
   "schema": "revealfleet.version-matrix/1",
-  "status": "v1, wave 0 (FDE, 2026-12-14). Node 26.15.0 and pnpm 12.29.0 set by Joshua 2026-12-14 9:27 AM ET. Home: revealui-studio/revkit, branch test, path .revealui/version-matrix.json",
+  "status": "v1, wave 0 (FDE, 2026-12-14). pnpm 12.29.0 set by Joshua 2026-12-14 9:27 AM ET. Node raised to 26.15.1 by Joshua 2026-12-18 11:44 AM ET (security lock, CVE-2026-143945). Next.js raised to 16.5.2 (December 2026 security release, fixed in 16.5.2). Home: revealui-studio/revkit, branch test, path .revealui/version-matrix.json",
   "supersedes": "revealui-studio/revkit fleet-versions.env (4 keys). That file becomes generated output of this one.",
   "policy": {
     "never_downgrade": "No tool, runtime, action or dependency may be moved to an older version or older major to clear a blocker. Fix by upgrading or replacing the blocker. A repo found above a target means the target is raised, not the repo lowered. The checker fails any PR whose pin is lower than the base branch pin and any matrix PR that lowers a version.",
-    "targets_from": "Node and pnpm: Joshua 2026-12-14 9:27 AM ET (Node 26.15.0, pnpm 12.29.0). Everything else: fleet maximum found in use on 2026-12-14 (never lower than any repo).",
+    "targets_from": "pnpm: Joshua 2026-12-14 9:27 AM ET (pnpm 12.29.0). Node raised to 26.15.1 by Joshua 2026-12-18 11:44 AM ET: Node 26 must be >=26.15.1 everywhere in RevealFleet software, scripts and systems (CVE-2026-143945); no Node 26 below 26.15.1 is allowed. Next.js raised to 16.5.2 for the December 15, 2026 Next.js security release (affected 16.0.0 to 16.5.1, fixed in 16.5.2). Everything else: fleet maximum found in use on 2026-12-14 (never lower than any repo).",
     "pnpm": "pnpm 12 only. Strict lifecycle script defaults stay on (strictDepBuilds true, allowBuilds reviewed per package). Never pin pnpm 10.",
     "package_manager_only": "pnpm only. No npm, npx, or corepack in scripts, workflows, Dockerfiles, runbooks.",
     "integration_branch": "test. main is updated only by a pull request from test.",
@@ -53,12 +53,12 @@
   },
   "runtimes": {
     "node": {
-      "target": "26.15.0",
+      "target": "26.15.1",
       "major": 26,
       "rule": "exact",
       "in_use_max": "26.14.0 (revdev, revskills, revcon, revvault CI, demo-offline-sync test)",
-      "latest_seen": "26.15.0",
-      "decision": "Joshua set 26.15.0 on 2026-12-14 9:27 AM ET (raised from 26.14.0). Raising again is one matrix PR."
+      "latest_seen": "26.15.1",
+      "decision": "Joshua hard lock 2026-12-18 11:44 AM ET: Node 26.15.1 (>=26.15.1) everywhere in RevealFleet software, scripts, push.sh guards and systems, to be clear of CVE-2026-143945. No Node 26 below 26.15.1 is allowed. Raised from the 2026-12-14 target (Joshua set it on 2026-12-14 9:27 AM ET, raised from 26.14.0). Raising again is one matrix PR."
     },
     "pnpm": {
       "target": "12.29.0",
@@ -135,10 +135,11 @@
       "latest_seen": "2.11.14"
     },
     "next": {
-      "target": "16.4.6",
+      "target": "16.5.2",
       "rule": "floor",
       "in_use_max": "16.4.6 (revealui)",
-      "latest_seen": "16.5.1"
+      "latest_seen": "16.5.3",
+      "note": "December 15, 2026 Next.js security release: 16.0.0 to 16.5.1 affected, fixed in 16.5.2. 16.5.3 published 2026-12-17."
     },
     "react": {
       "target": "19.2.9",
@@ -489,7 +490,7 @@
   "nix": {
     "flake_node_attr": "nodejs_26",
     "flake_pnpm_attr": "pnpm_12",
-    "note": "Verify the pinned nixpkgs carries pnpm_12 and nodejs_26 at 26.15.0 before the flake bump. Nix is not installed on the laptop WSL, so this must be verified in CI or on the box."
+    "note": "Verify the pinned nixpkgs carries pnpm_12 and nodejs_26 at 26.15.1 or newer before the flake bump. Nix is not installed on the laptop WSL, so this must be verified in CI or on the box."
   },
   "exemptions": [],
   "consumers": {

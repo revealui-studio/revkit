@@ -7,7 +7,7 @@ import type { Finding } from "../lib/types.ts";
 import { CHECK_CLI, git, GOOD_PKG, matrix, MATRIX_FILE, mem, tmpRepo, writeFiles } from "./helpers.ts";
 
 const WF = (node: string): string => "env:\n  NODE_VERSION: " + node + "\njobs:\n  a:\n    steps: []\n";
-const finding = (over: Partial<Finding>): Finding => ({ repo: "r", file: "a.yml", kind: "below-matrix", found: "24", expected: "26.15.0", rule: "exact:x", severity: "fail", ...over });
+const finding = (over: Partial<Finding>): Finding => ({ repo: "r", file: "a.yml", kind: "below-matrix", found: "24", expected: "26.15.1", rule: "exact:x", severity: "fail", ...over });
 
 describe("exemptions", () => {
   const today = "2026-12-14";
@@ -19,18 +19,18 @@ describe("exemptions", () => {
     expect(isIsoDate("2027/01/31")).toBe(false);
   });
   it("removes a finding covered by a live exemption", () => {
-    const out = applyExemptions([finding({ found: "26.14.0", expected: "26.15.0" })], src([{ file: "a.yml", reason: "waiting on vendor", expires: "2027-01-10" }]), "r", today);
+    const out = applyExemptions([finding({ found: "26.14.0", expected: "26.15.1" })], src([{ file: "a.yml", reason: "waiting on vendor", expires: "2027-01-10" }]), "r", today);
     expect(out).toEqual([]);
   });
   it("never covers a lower major, a downgrade or npm use", () => {
-    const cases = [finding({}), finding({ kind: "downgrade", found: "26.15.0", expected: ">= 26.15.0" }), finding({ kind: "npm-use", found: "npm ci", expected: "pnpm" })];
+    const cases = [finding({}), finding({ kind: "downgrade", found: "26.15.1", expected: ">= 26.15.1" }), finding({ kind: "npm-use", found: "npm ci", expected: "pnpm" })];
     for (const f of cases) {
       const out = applyExemptions([f], src([{ file: "a.yml", reason: "r", expires: "2027-01-10" }]), "r", today);
       expect(out.map((x) => x.kind).sort()).toEqual([f.kind, "exemption-invalid"].sort());
     }
   });
   it("rejects expired, undated and reasonless exemptions, which then cover nothing", () => {
-    const out = applyExemptions([finding({ found: "26.14.0", expected: "26.15.0" })], src([{ file: "a.yml", reason: "x", expires: "2026-12-01" }, { file: "a.yml", reason: "x" }, { file: "a.yml", reason: " ", expires: "2027-01-01" }]), "r", today);
+    const out = applyExemptions([finding({ found: "26.14.0", expected: "26.15.1" })], src([{ file: "a.yml", reason: "x", expires: "2026-12-01" }, { file: "a.yml", reason: "x" }, { file: "a.yml", reason: " ", expires: "2027-01-01" }]), "r", today);
     expect(out.filter((x) => x.kind === "exemption-invalid").length).toBe(3);
     expect(out.some((x) => x.kind === "below-matrix")).toBe(true);
   });
@@ -38,7 +38,7 @@ describe("exemptions", () => {
 
 describe("pull request mode: never lower a pin", () => {
   it("fails when a pin or a pnpm version is lowered and when the matrix is lowered", () => {
-    const dir = tmpRepo({ ".github/workflows/ci.yml": WF("26.15.0"), "package.json": GOOD_PKG, ".revealui/version-matrix.json": readFileSync(MATRIX_FILE, "utf8") });
+    const dir = tmpRepo({ ".github/workflows/ci.yml": WF("26.15.1"), "package.json": GOOD_PKG, ".revealui/version-matrix.json": readFileSync(MATRIX_FILE, "utf8") });
     git(dir, "init", "-q", "-b", "test");
     git(dir, "add", "-A");
     git(dir, "commit", "-q", "-m", "base");
@@ -63,7 +63,7 @@ describe("pull request mode: never lower a pin", () => {
     git(dir, "init", "-q", "-b", "test");
     git(dir, "add", "-A");
     git(dir, "commit", "-q", "-m", "base");
-    writeFiles(dir, { ".github/workflows/ci.yml": WF("26.15.0"), ".nvmrc": "26.15.0\n" });
+    writeFiles(dir, { ".github/workflows/ci.yml": WF("26.15.1"), ".nvmrc": "26.15.1\n" });
     expect(checkPr(dir, "HEAD", matrix(), "fixture")).toEqual([]);
   });
 });
@@ -74,7 +74,7 @@ describe("command line", () => {
     return { code: r.status ?? -1, out: r.stdout, err: r.stderr };
   };
   it("exits 0 on a clean repo and prints nothing on stdout", () => {
-    const dir = tmpRepo({ "package.json": GOOD_PKG, ".nvmrc": "26.15.0\n" });
+    const dir = tmpRepo({ "package.json": GOOD_PKG, ".nvmrc": "26.15.1\n" });
     const r = cli(["--root", dir]);
     expect(r.code).toBe(0);
     expect(r.out).toBe("");
@@ -92,7 +92,7 @@ describe("command line", () => {
     git(dir, "init", "-q", "-b", "test");
     git(dir, "add", "-A");
     git(dir, "commit", "-q", "-m", "base");
-    writeFiles(dir, { "package.json": JSON.stringify({ packageManager: "pnpm@12.25.1", engines: { node: ">=26.15.0" } }) });
+    writeFiles(dir, { "package.json": JSON.stringify({ packageManager: "pnpm@12.25.1", engines: { node: ">=26.15.1" } }) });
     const r = cli(["--root", dir, "--pr", "--base", "HEAD"]);
     expect(r.code).toBe(1);
     expect(r.out).toContain('"kind":"downgrade"');
@@ -104,7 +104,7 @@ describe("command line", () => {
   it("prints the generated env", () => {
     const r = cli(["--print-env"]);
     expect(r.code).toBe(0);
-    expect(r.out).toContain("NODE_VERSION=26.15.0\n");
+    expect(r.out).toContain("NODE_VERSION=26.15.1\n");
   });
   it("lets the repo carrying the matrix verify its generated env", () => {
     const dir = tmpRepo({ "package.json": GOOD_PKG, "fleet-versions.env": "NODE_VERSION=1\n" });

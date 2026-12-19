@@ -14,7 +14,7 @@ const ROOT = resolve(here, "../../..");
 describe("the committed matrix", () => {
   it("carries the targets Joshua set and the raised tools", () => {
     const m = matrix();
-    expect(m.node).toBe("26.15.0");
+    expect(m.node).toBe("26.15.1");
     expect(m.nodeMajor).toBe(26);
     expect(m.pnpm).toBe("12.29.0");
     expect(m.tools.get("tsx")?.target).toBe("4.23.15");
@@ -54,8 +54,8 @@ describe("fleet-versions.env", () => {
   });
   it("keeps the four original keys and shell-sources cleanly", () => {
     const text = renderEnv(matrix());
-    for (const key of ["NODE_VERSION=26.15.0", "NODE_MAJOR=26", "PNPM_VERSION=12.29.0", "TSX_VERSION=4.23.15"]) expect(text).toContain(key + "\n");
+    for (const key of ["NODE_VERSION=26.15.1", "NODE_MAJOR=26", "PNPM_VERSION=12.29.0", "TSX_VERSION=4.23.15"]) expect(text).toContain(key + "\n");
     const out = execFileSync("bash", ["-c", 'set -u; . "$1"; echo "$NODE_VERSION $PNPM_VERSION $TSX_VERSION"', "bash", resolve(ROOT, "fleet-versions.env")], { encoding: "utf8" });
-    expect(out.trim()).toBe("26.15.0 12.29.0 4.23.15");
+    expect(out.trim()).toBe("26.15.1 12.29.0 4.23.15");
   });
 });

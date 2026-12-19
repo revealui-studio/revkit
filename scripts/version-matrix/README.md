@@ -41,7 +41,7 @@ Not read in wave 0: TypeScript source constants (rule text and generators are a 
 - exact: node, pnpm, go, rust, gitleaks, action SHAs. A pin above the matrix is also a finding (raise the matrix in one pull request, never lower the repo).
 - floor: libraries and dev tools. At or above is fine.
 - major: postgres images and nix attribute majors.
-- prefix: image tags that name fewer components than the matrix (node:26 satisfies 26.15.0).
+- prefix: image tags that name fewer components than the matrix (node:26 satisfies 26.15.1).
 - never-downgrade (`--pr`): every pin that exists on the base must not be lower on the head, and no matrix value may be lower or removed.
 - no-npm: no npm, npx, corepack or npm lockfile anywhere.
 - exemptions: `.revealui/version-matrix.local.json` with file, optional kind, reason and an expiry date. An exemption never covers a lower major, a downgrade or npm use. Expired entries fail.

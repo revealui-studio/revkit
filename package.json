@@ -5,7 +5,7 @@
   "description": "RevealFleet master version matrix tooling: reads .revealui/version-matrix.json and checks repos against it.",
   "packageManager": "pnpm@12.29.0",
   "engines": {
-    "node": ">=26.15.0"
+    "node": ">=26.15.1"
   },
   "dependencies": {
     "dockerfile-ast": "0.7.1",
