@@ -3,7 +3,7 @@ import { compareVersions, comparableVersion, isFullSha, majorOf, parseVersion, r
 
 describe("version helpers", () => {
   it("parses dotted versions and rejects everything else", () => {
-    expect(parseVersion("26.15.0")).toEqual([26, 15, 0]);
+    expect(parseVersion("26.15.1")).toEqual([26, 15, 1]);
     expect(parseVersion("v7.0.1")).toEqual([7, 0, 1]);
     expect(parseVersion("1.2.3-beta.1")).toEqual([1, 2, 3]);
     expect(parseVersion("lts/*")).toBeNull();
@@ -13,13 +13,13 @@ describe("version helpers", () => {
   });
   it("compares numerically, not as text", () => {
     expect(compareVersions("1.100.1", "1.95")).toBe(1);
-    expect(compareVersions("26.14.0", "26.15.0")).toBe(-1);
+    expect(compareVersions("26.14.0", "26.15.1")).toBe(-1);
     expect(compareVersions("12.29.0", "12.29")).toBe(0);
     expect(compareVersions("x", "1")).toBeNull();
     expect(majorOf("12.29.0")).toBe(12);
   });
   it("reads range floors with semver", () => {
-    expect(rangeFloor(">=26.15.0")).toBe("26.15.0");
+    expect(rangeFloor(">=26.15.1")).toBe("26.15.1");
     expect(rangeFloor("^7.0.2")).toBe("7.0.2");
     expect(rangeFloor("~4.23.0")).toBe("4.23.0");
     expect(rangeFloor("workspace:*")).toBeNull();

@@ -23,11 +23,11 @@ describe("package.json", () => {
     expect(rules).not.toContain("floor:dep:@types/node");
   });
   it("accepts a dependency above a floor and ignores workspace specs", () => {
-    const f = run({ "package.json": JSON.stringify({ packageManager: "pnpm@12.29.0", engines: { node: ">=26.15.0" }, devDependencies: { vitest: "^5.2.0", typescript: "workspace:*" } }) });
+    const f = run({ "package.json": JSON.stringify({ packageManager: "pnpm@12.29.0", engines: { node: ">=26.15.1" }, devDependencies: { vitest: "^5.2.0", typescript: "workspace:*" } }) });
     expect(f).toEqual([]);
   });
   it("flags npm in scripts and an npm packageManager", () => {
-    const f = run({ "package.json": JSON.stringify({ packageManager: "npm@11.0.0", engines: { node: ">=26.15.0" }, scripts: { prepare: "npm run build", ok: "pnpm build" } }) });
+    const f = run({ "package.json": JSON.stringify({ packageManager: "npm@11.0.0", engines: { node: ">=26.15.1" }, scripts: { prepare: "npm run build", ok: "pnpm build" } }) });
     expect(f.filter((x) => x.kind === "npm-use").length).toBe(2);
   });
   it("flags nested packages without engines", () => {
@@ -50,7 +50,7 @@ describe("workflows", () => {
       "  a:",
       "    strategy:",
       "      matrix:",
-      "        node-version: [22, 26.15.0]",
+      "        node-version: [22, 26.15.1]",
       "    steps:",
       "      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
       "        with:",
@@ -72,7 +72,7 @@ describe("workflows", () => {
   it("passes a workflow at the matrix and skips expressions", () => {
     const wf = [
       "env:",
-      "  NODE_VERSION: 26.15.0",
+      "  NODE_VERSION: 26.15.1",
       "  PNPM_VERSION: 12.29.0",
       "jobs:",
       "  a:",
@@ -148,7 +148,7 @@ describe("lockfile, version files and toolchains", () => {
     expect(has(run({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }), "missing")).toBe(true);
   });
   it("checks .nvmrc and .node-version exactly", () => {
-    expect(run({ ".nvmrc": "v26.15.0\n", ".node-version": "26.15.0\n" })).toEqual([]);
+    expect(run({ ".nvmrc": "v26.15.1\n", ".node-version": "26.15.1\n" })).toEqual([]);
     const f = run({ ".nvmrc": "24.13.0\n", ".node-version": "26\n" });
     expect(f.map((x) => x.kind).sort()).toEqual(["below-matrix", "below-matrix"]);
   });
@@ -175,7 +175,7 @@ describe("Dockerfile, compose, devcontainer, shell and flake", () => {
     expect(f.map((x) => x.rule).sort()).toEqual(["exact:arg.NODE_VERSION", "policy:RUN:corepack", "prefix:image:from", "prefix:image:from"]);
   });
   it("accepts images at the matrix, tags that only name a major and unpinned build args", () => {
-    const df = "ARG NODE_VERSION\nFROM node:26-alpine\nFROM node:26.15.0-alpine\nFROM rust:1.100.1-bookworm@sha256:abc\nFROM ${BASE}\nRUN pnpm i\n";
+    const df = "ARG NODE_VERSION\nFROM node:26-alpine\nFROM node:26.15.1-alpine\nFROM rust:1.100.1-bookworm@sha256:abc\nFROM ${BASE}\nRUN pnpm i\n";
     expect(run({ "docker/app.Dockerfile": df })).toEqual([]);
   });
   it("flags a floating or missing tag", () => {
