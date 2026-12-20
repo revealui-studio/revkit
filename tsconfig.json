@@ -19,6 +19,7 @@
   },
   "include": [
     "scripts/version-matrix/**/*.ts",
+    "scripts/deterministic-checks/**/*.ts",
     "vitest.config.ts"
   ]
 }

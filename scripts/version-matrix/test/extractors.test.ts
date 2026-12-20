@@ -23,7 +23,7 @@ describe("package.json", () => {
     expect(rules).not.toContain("floor:dep:@types/node");
   });
   it("accepts a dependency above a floor and ignores workspace specs", () => {
-    const f = run({ "package.json": JSON.stringify({ packageManager: "pnpm@12.29.0", engines: { node: ">=26.15.1" }, devDependencies: { vitest: "^5.2.0", typescript: "workspace:*" } }) });
+    const f = run({ "package.json": JSON.stringify({ packageManager: "pnpm@12.30.1", engines: { node: ">=26.15.1" }, devDependencies: { vitest: "^5.2.0", typescript: "workspace:*" } }) });
     expect(f).toEqual([]);
   });
   it("flags npm in scripts and an npm packageManager", () => {
@@ -73,7 +73,7 @@ describe("workflows", () => {
     const wf = [
       "env:",
       "  NODE_VERSION: 26.15.1",
-      "  PNPM_VERSION: 12.29.0",
+      "  PNPM_VERSION: 12.30.1",
       "jobs:",
       "  a:",
       "    steps:",
@@ -109,7 +109,7 @@ describe("workflows", () => {
   });
   it("flags npm and corepack in run lines and composite action steps", () => {
     const wf = "jobs:\n  a:\n    steps:\n      - run: |\n          corepack enable\n          pnpm i\n      - run: npm i -g pnpm\n";
-    const act = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: npm install --global pnpm@12.29.0\n";
+    const act = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: npm install --global pnpm@12.30.1\n";
     const f = run({ ".github/workflows/x.yml": wf, ".github/actions/setup/action.yml": act });
     expect(f.filter((x) => x.kind === "npm-use").length).toBe(3);
   });
@@ -143,7 +143,7 @@ describe("pnpm-workspace.yaml and dependabot", () => {
 describe("lockfile, version files and toolchains", () => {
   it("reads the pnpm version recorded by a pnpm 12 lockfile", () => {
     const lock = (v: string): string => "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    packageManagerDependencies:\n      pnpm:\n        specifier: " + v + "\n        version: " + v + "\n---\nlockfileVersion: '9.0'\n";
-    expect(run({ "pnpm-lock.yaml": lock("12.29.0") })).toEqual([]);
+    expect(run({ "pnpm-lock.yaml": lock("12.30.1") })).toEqual([]);
     expect(has(run({ "pnpm-lock.yaml": lock("12.25.1") }), "below-matrix")).toBe(true);
     expect(has(run({ "pnpm-lock.yaml": "lockfileVersion: '9.0'\n" }), "missing")).toBe(true);
   });

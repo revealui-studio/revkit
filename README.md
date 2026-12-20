@@ -97,7 +97,7 @@ See [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) for the full surface area + con
 
 ## Version matrix
 
-The fleet toolchain is defined once, in `.revealui/version-matrix.json`. It sets the runtime (Node 26.15.1), the package manager (pnpm 12.29.0), build and test tools, language toolchains, CI action pins and container bases. There is exactly one matrix for the whole fleet: a second matrix, a version manager config or a copy of this file in any repo fails the check, and the rule is locked (`.revealui/content/rules/single-version-matrix.md`, CODEOWNERS on the protected files). Every repo reads from it or matches it.
+The fleet toolchain is defined once, in `.revealui/version-matrix.json`. It sets the runtime (Node 26.15.1), the package manager (pnpm 12.30.1), build and test tools, language toolchains, CI action pins and container bases. There is exactly one matrix for the whole fleet: a second matrix, a version manager config or a copy of this file in any repo fails the check, and the rule is locked (`.revealui/content/rules/single-version-matrix.md`, CODEOWNERS on the protected files). Every repo reads from it or matches it.
 
 - Raising a version is one pull request to this file. Lowering a version is refused by the check: no tool or major is ever moved to an older one. Fix a blocker by upgrading or replacing the thing that blocks.
 - `fleet-versions.env` is generated from the JSON for shell and nix users. Do not edit it by hand: `pnpm env:generate` writes it and `pnpm env:check` verifies it.
