@@ -25,10 +25,16 @@ describe("deterministic checks (repeated fleet corrections)", () => {
     expect(checkLine("ci.yml", 14, "run: pnpm install --frozen-lockfile")).toEqual([]);
   });
 
-  it("catches legacy /home/joshua-v-dev WSL path", () => {
-    const bad = checkLine("runbook.md", 7, "cd /home/joshua-v-dev/revealfleet");
-    expect(bad.map((f) => f.rule)).toEqual(["no-legacy-wsl-home"]);
-    expect(checkLine("runbook.md", 8, "cd /home/joshu/revealfleet")).toEqual([]);
+  it("catches hardcoded absolute home paths and allows portable or generic ones", () => {
+    // Built at runtime so this test file holds no literal absolute home path.
+    const home = "/" + "home/";
+    const bad = checkLine("runbook.md", 7, "cd " + home + "alice-dev/revealfleet");
+    expect(bad.map((f) => f.rule)).toEqual(["no-hardcoded-user-home"]);
+    expect(checkLine("runbook.md", 8, "cd " + home + "bob/revealfleet").map((f) => f.rule)).toEqual(["no-hardcoded-user-home"]);
+    expect(checkLine("runbook.md", 9, "cd " + home + "alice-dev.")).toHaveLength(1);
+    for (const ok of ["$HOME/revealfleet", "~/revealfleet", home + "<user>/revealfleet", home + "runner/work", home + "box/work", home + "ubuntu", "/srv/home"]) {
+      expect(checkLine("runbook.md", 10, "cd " + ok), ok).toEqual([]);
+    }
   });
 
   it("catches bare RevFleet brand typo while allowing lowercase repo slugs", () => {
@@ -76,12 +82,12 @@ describe("deterministic checks (repeated fleet corrections)", () => {
       "+++ b/docs/a.md",
       "@@ -1,0 +2,2 @@",
       "+clean line",
-      "+cd /home/joshua-v-dev/app",
+      "+cd /" + "home/alice-dev/app",
     ].join("\n");
     const added = parseAddedLinesDiff(diff);
     expect(added).toEqual([
       { file: "docs/a.md", line: 2, text: "clean line" },
-      { file: "docs/a.md", line: 3, text: "cd /home/joshua-v-dev/app" },
+      { file: "docs/a.md", line: 3, text: "cd /" + "home/alice-dev/app" },
     ]);
   });
 

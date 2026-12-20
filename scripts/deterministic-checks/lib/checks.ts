@@ -7,7 +7,7 @@ export type CheckRuleId =
   | "no-em-dash"
   | "no-global-install"
   | "no-wildcard-latest"
-  | "no-legacy-wsl-home"
+  | "no-hardcoded-user-home"
   | "no-revfleet-brand-typo"
   | "runtime-floor-guard";
 
@@ -15,7 +15,7 @@ export const ALL_RULES: readonly CheckRuleId[] = [
   "no-em-dash",
   "no-global-install",
   "no-wildcard-latest",
-  "no-legacy-wsl-home",
+  "no-hardcoded-user-home",
   "no-revfleet-brand-typo",
   "runtime-floor-guard",
 ] as const;
@@ -44,8 +44,10 @@ const EM_DASH = String.fromCharCode(0x2014);
 const GLOBAL_INSTALL_RE =
   /\b(?:npm\s+(?:install|i|add)\s+(?:[^\n]*\s)?(?:-g|--global)(?:\s|$)|pnpm\s+(?:add|install|i)\s+(?:[^\n]*\s)?(?:-g|--global)(?:\s|$)|yarn\s+global\s+add\b)/;
 
-const LEGACY_WSL_HOME = "/home/" + "joshua-v-dev";
-const LEGACY_WSL_HOME_RE = new RegExp(LEGACY_WSL_HOME + "\\b");
+// Absolute home paths: /home/<name>. Generic CI and container account names are allowed;
+// any other literal account name is a hardcoded personal home path.
+const HOME_PATH_RE = /\/home\/([A-Za-z0-9_][A-Za-z0-9_.-]*)/g;
+const GENERIC_HOME_NAMES: ReadonlySet<string> = new Set(["runner", "box", "ubuntu", "node", "user", "dev", "example"]);
 const REVFLEET_TYPO = "Rev" + "Fleet";
 const REVFLEET_TYPO_RE = new RegExp("\\b" + REVFLEET_TYPO + "\\b");
 const NODE_ENV_RE = /(?:^|[\s"'])NODE_VERSION\s*[:=]\s*["']?v?(\d+(?:\.\d+){0,2})["']?/;
@@ -106,15 +108,20 @@ export function checkLine(
     }
   }
 
-  if (ruleEnabled(rules, "no-legacy-wsl-home") && LEGACY_WSL_HOME_RE.test(text)) {
-    out.push({
-      severity: "fail",
-      file,
-      line: lineNumber,
-      rule: "no-legacy-wsl-home",
-      found: LEGACY_WSL_HOME,
-      expected: "/home/joshu",
-    });
+  if (ruleEnabled(rules, "no-hardcoded-user-home")) {
+    for (const m of text.matchAll(HOME_PATH_RE)) {
+      const name = (m[1] ?? "").replace(/\.+$/, "");
+      if (GENERIC_HOME_NAMES.has(name)) continue;
+      out.push({
+        severity: "fail",
+        file,
+        line: lineNumber,
+        rule: "no-hardcoded-user-home",
+        found: "hardcoded absolute home path /home/<account>",
+        expected: "portable home reference ($HOME, ~, or a /home/<placeholder> form)",
+      });
+      break;
+    }
   }
 
   if (ruleEnabled(rules, "no-revfleet-brand-typo") && REVFLEET_TYPO_RE.test(text)) {
