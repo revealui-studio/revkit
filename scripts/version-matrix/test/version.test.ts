@@ -14,9 +14,10 @@ describe("version helpers", () => {
   it("compares numerically, not as text", () => {
     expect(compareVersions("1.100.1", "1.95")).toBe(1);
     expect(compareVersions("26.14.0", "26.15.1")).toBe(-1);
-    expect(compareVersions("12.29.0", "12.29")).toBe(0);
+    expect(compareVersions("12.30.0", "12.30")).toBe(0);
+    expect(compareVersions("12.30.1", "12.30.0")).toBe(1);
     expect(compareVersions("x", "1")).toBeNull();
-    expect(majorOf("12.29.0")).toBe(12);
+    expect(majorOf("12.30.1")).toBe(12);
   });
   it("reads range floors with semver", () => {
     expect(rangeFloor(">=26.15.1")).toBe("26.15.1");

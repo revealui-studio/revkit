@@ -1,10 +1,10 @@
 {
   "schema": "revealfleet.version-matrix/1",
-  "status": "v1, wave 0 (FDE, 2026-12-14). pnpm 12.29.0 set by Joshua 2026-12-14 9:27 AM ET. Node raised to 26.15.1 by Joshua 2026-12-18 11:44 AM ET (security lock, CVE-2026-143945). Next.js raised to 16.5.2 (December 2026 security release, fixed in 16.5.2). Home: revealui-studio/revkit, branch test, path .revealui/version-matrix.json",
+  "status": "v1, wave 1 (FDE, 2026-12-19). Node locked at 26.15.1 by Joshua 2026-12-18 11:44 AM ET (CVE-2026-143945). pnpm raised to 12.30.1 (ANL-91/ANL-94, Dec 19 2026). Next.js 16.5.2, hono floor raised to 4.13.16, @hono/node-server floor added at 2.1.13. Home: revealui-studio/revkit, branch test, path .revealui/version-matrix.json",
   "supersedes": "revealui-studio/revkit fleet-versions.env (4 keys). That file becomes generated output of this one.",
   "policy": {
     "never_downgrade": "No tool, runtime, action or dependency may be moved to an older version or older major to clear a blocker. Fix by upgrading or replacing the blocker. A repo found above a target means the target is raised, not the repo lowered. The checker fails any PR whose pin is lower than the base branch pin and any matrix PR that lowers a version.",
-    "targets_from": "pnpm: Joshua 2026-12-14 9:27 AM ET (pnpm 12.29.0). Node raised to 26.15.1 by Joshua 2026-12-18 11:44 AM ET: Node 26 must be >=26.15.1 everywhere in RevealFleet software, scripts and systems (CVE-2026-143945); no Node 26 below 26.15.1 is allowed. Next.js raised to 16.5.2 for the December 15, 2026 Next.js security release (affected 16.0.0 to 16.5.1, fixed in 16.5.2). Everything else: fleet maximum found in use on 2026-12-14 (never lower than any repo).",
+    "targets_from": "Node raised to 26.15.1 by Joshua 2026-12-18 11:44 AM ET: Node 26 must be >=26.15.1 everywhere in RevealFleet software, scripts and systems (CVE-2026-143945); no Node 26 below 26.15.1 is allowed. pnpm raised to 12.30.1 on 2026-12-19 (ANL-91/ANL-94 approval, raised from 12.29.0). Next.js raised to 16.5.2 (December 15, 2026 security release). hono floor raised to 4.13.16 (clears 5 advisories) and @hono/node-server floor added at 2.1.13 (Node 26 compatibility). Everything else: fleet maximum found in use (never lower than any repo).",
     "pnpm": "pnpm 12 only. Strict lifecycle script defaults stay on (strictDepBuilds true, allowBuilds reviewed per package). Never pin pnpm 10.",
     "package_manager_only": "pnpm only. No npm, npx, or corepack in scripts, workflows, Dockerfiles, runbooks.",
     "integration_branch": "test. main is updated only by a pull request from test.",
@@ -61,12 +61,12 @@
       "decision": "Joshua hard lock 2026-12-18 11:44 AM ET: Node 26.15.1 (>=26.15.1) everywhere in RevealFleet software, scripts, push.sh guards and systems, to be clear of CVE-2026-143945. No Node 26 below 26.15.1 is allowed. Raised from the 2026-12-14 target (Joshua set it on 2026-12-14 9:27 AM ET, raised from 26.14.0). Raising again is one matrix PR."
     },
     "pnpm": {
-      "target": "12.29.0",
+      "target": "12.30.1",
       "major": 12,
       "rule": "exact",
       "in_use_max": "12.25.1 (revdev, revskills)",
-      "latest_seen": "12.29.0",
-      "decision": "Joshua set 12.29.0 on 2026-12-14 9:27 AM ET (raised from 12.25.1). Raising again is one matrix PR."
+      "latest_seen": "12.30.1",
+      "decision": "Raised to 12.30.1 on 2026-12-19 (ANL-91/ANL-94, raised from 12.29.0; latest safe pnpm 12 patch). Raising again is one matrix PR."
     },
     "typescript": {
       "target": "7.0.2",
@@ -178,11 +178,18 @@
       "latest_seen": "4.6.7"
     },
     "hono": {
-      "target": "4.13.11",
+      "target": "4.13.16",
       "rule": "floor",
       "in_use_max": "4.13.11 (revealui)",
-      "latest_seen": "5.0.3",
-      "note": "Major 5 exists. Upgrade (do not hold at 4) in the tool alignment wave after a compatibility check."
+      "latest_seen": "5.0.3 (4.x: 4.13.27)",
+      "note": "Floor raised from 4.13.11 to 4.13.16 on 2026-12-19 to clear 5 advisories (ANL-91). Major 5 exists; upgrade (do not hold at 4) after a compatibility check."
+    },
+    "@hono/node-server": {
+      "target": "2.1.13",
+      "rule": "floor",
+      "in_use_max": "2.1.13 (revealui)",
+      "latest_seen": "2.1.13",
+      "note": "Added 2026-12-19 (ANL-91 B1): required for Node 26 server and OG image compatibility."
     },
     "stripe": {
       "target": "23.2.0",

@@ -575,3 +575,33 @@ jobs:
           persist-credentials: false
       - name: Run native-home bootstrap tests
         run: bash tests/test-bootstrap-native.sh
+
+  version-matrix-and-deterministic-checks:
+    name: Version matrix and deterministic checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.30.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run version-matrix and deterministic-check unit tests
+        run: pnpm test
+      - name: Typecheck tooling
+        run: pnpm typecheck
+      - name: Verify fleet-versions.env matches version-matrix.json
+        run: pnpm env:check
+      - name: Run deterministic checks on added lines (PRs)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/deterministic-checks/check.ts --root . --base "origin/$BASE_REF" --format table --summary-file "$GITHUB_STEP_SUMMARY" --exclude scripts/deterministic-checks/test --exclude scripts/version-matrix/test

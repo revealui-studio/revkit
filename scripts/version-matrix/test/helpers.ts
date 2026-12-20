@@ -54,4 +54,4 @@ export function git(dir: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "-C", dir, ...args], { encoding: "utf8" });
 }
 
-export const GOOD_PKG = JSON.stringify({ name: "x", private: true, packageManager: "pnpm@12.29.0", engines: { node: ">=26.15.1" } });
+export const GOOD_PKG = JSON.stringify({ name: "x", private: true, packageManager: "pnpm@12.30.1", engines: { node: ">=26.15.1" } });
