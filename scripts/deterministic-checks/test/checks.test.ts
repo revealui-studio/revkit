@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -100,6 +100,26 @@ describe("deterministic checks (repeated fleet corrections)", () => {
       expect(all.map((f) => f.rule)).toEqual(["runtime-floor-guard"]);
       const excluded = scanTree(dir, { excludePrefixes: [".nvmrc"] });
       expect(excluded).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads each file through one descriptor and skips oversized, binary and symlinked entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rf-det-fd-"));
+    try {
+      writeFileSync(join(dir, ".nvmrc"), "26.15.0\n");
+      // Larger than the 1 MiB scan limit: skipped.
+      mkdirSync(join(dir, "big"));
+      writeFileSync(join(dir, "big", ".nvmrc"), "26.15.0\n" + "x".repeat(1024 * 1024 + 1));
+      // Contains a NUL byte: skipped as binary.
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin", ".nvmrc"), "26.15.0\n\0");
+      // A symlink is never followed, even when its target would be flagged.
+      mkdirSync(join(dir, "link"));
+      symlinkSync(join(dir, ".nvmrc"), join(dir, "link", ".nvmrc"));
+      const findings = scanTree(dir);
+      expect(findings.map((f) => f.file + ":" + f.rule)).toEqual([".nvmrc:runtime-floor-guard"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

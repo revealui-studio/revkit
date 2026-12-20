@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, relative, resolve } from "node:path";
 import { compareVersions } from "../../version-matrix/lib/version.ts";
 
@@ -265,6 +265,35 @@ function walkFiles(root: string, dir: string, out: string[], excludePrefixes?: r
   }
 }
 
+/**
+ * Read one regular file of at most 1 MiB through a single descriptor.
+ * The file is opened once with O_NOFOLLOW and checked with fstat on that same
+ * descriptor, so the file that is checked is the file that is read (no check
+ * then use window, and a symlink is never followed). O_NONBLOCK keeps a FIFO
+ * from blocking the open; it has no effect on regular files.
+ * Returns null when the file cannot be opened, is not a regular file, is too
+ * large, or cannot be read.
+ */
+function readRegularFile(full: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > 1024 * 1024) return null;
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Closing a read-only descriptor cannot change the result.
+      }
+    }
+  }
+}
+
 export function scanTree(rootDir: string, opts: ScanOptions = {}): DeterministicFinding[] {
   const root = resolve(rootDir);
   const files: string[] = [];
@@ -273,9 +302,8 @@ export function scanTree(rootDir: string, opts: ScanOptions = {}): Deterministic
 
   for (const rel of files) {
     const full = join(root, rel);
-    const st = statSync(full);
-    if (st.size > 1024 * 1024) continue;
-    const text = readFileSync(full, "utf8");
+    const text = readRegularFile(full);
+    if (text === null) continue;
     if (text.includes("\0")) continue;
 
     const base = rel.split("/").pop() ?? rel;
