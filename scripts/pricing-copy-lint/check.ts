@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   hasScannedExtension,
@@ -166,6 +175,43 @@ function walkFiles(root: string, excludes: readonly string[]): string[] {
   return results.sort();
 }
 
+const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Read one regular file of at most 2 MiB through a single descriptor.
+ * The file is opened once with O_NOFOLLOW and checked with fstat on that same
+ * descriptor, so the file that is checked is the file that is read (no check
+ * then use window, and a symlink is never followed). O_NONBLOCK keeps a FIFO
+ * from blocking the open; it has no effect on regular files.
+ * Returns null when the file cannot be opened (missing, unreadable, symlink),
+ * is not a regular file, is too large, or cannot be read.
+ */
+function readRegularFile(full: string): string | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > MAX_SCAN_BYTES) return null;
+    return readFileSync(fd, "utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Closing a read-only descriptor cannot change the result.
+      }
+    }
+  }
+}
+
+/** Escape a Markdown table cell. Backslashes are escaped first so an input
+ * backslash can never cancel the escape added before a pipe. */
+function escapeTableCell(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|");
+}
+
 function findingKey(f: Finding): string {
   return `${f.file}:${f.ruleId}:${f.excerpt}`;
 }
@@ -179,7 +225,7 @@ function formatTable(findings: readonly Finding[]): string {
     "| --- | --- | --- | --- |",
     ...findings.map(
       (f) =>
-        `| ${f.file}:${f.line} | ${f.ruleId} | ${f.excerpt.replace(/\|/g, "\\|")} | ${f.fix.replace(/\|/g, "\\|")} |`,
+        `| ${f.file}:${f.line} | ${f.ruleId} | ${escapeTableCell(f.excerpt)} | ${escapeTableCell(f.fix)} |`,
     ),
   ];
   return rows.join("\n");
@@ -217,10 +263,8 @@ function main(): void {
       if (isExcluded(relPath, args.excludes)) continue;
       if (!hasScannedExtension(relPath)) continue;
       const fullPath = join(root, relPath);
-      if (!existsSync(fullPath)) continue;
-      const st = statSync(fullPath);
-      if (st.size > 2 * 1024 * 1024) continue;
-      const content = readFileSync(fullPath, "utf8");
+      const content = readRegularFile(fullPath);
+      if (content === null) continue;
       findings.push(
         ...scanFileContent({
           relPath,
@@ -234,14 +278,8 @@ function main(): void {
     const files = walkFiles(root, args.excludes);
     for (const relPath of files) {
       const fullPath = join(root, relPath);
-      let st;
-      try {
-        st = statSync(fullPath);
-      } catch {
-        continue;
-      }
-      if (st.size > 2 * 1024 * 1024) continue;
-      const content = readFileSync(fullPath, "utf8");
+      const content = readRegularFile(fullPath);
+      if (content === null) continue;
       findings.push(
         ...scanFileContent({
           relPath,
