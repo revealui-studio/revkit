@@ -20,6 +20,7 @@
   "include": [
     "scripts/version-matrix/**/*.ts",
     "scripts/deterministic-checks/**/*.ts",
+    "scripts/pricing-copy-lint/**/*.ts",
     "vitest.config.ts"
   ]
 }

@@ -5,6 +5,7 @@ export default defineConfig({
     include: [
       "scripts/version-matrix/test/**/*.test.ts",
       "scripts/deterministic-checks/test/**/*.test.ts",
+      "scripts/pricing-copy-lint/test/**/*.test.ts",
     ],
     environment: "node",
   },

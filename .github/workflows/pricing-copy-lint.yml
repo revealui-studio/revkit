@@ -1,0 +1,80 @@
+name: Pricing and Copy Drift Lint
+
+on:
+  workflow_call:
+    inputs:
+      base_ref:
+        description: "Base branch for PR diff mode (e.g. test)"
+        required: false
+        type: string
+        default: "test"
+      facts_path:
+        description: "Optional path to facts.yaml to validate"
+        required: false
+        type: string
+        default: ""
+      full_tree:
+        description: "Scan the full active tree instead of PR diff lines"
+        required: false
+        type: boolean
+        default: false
+      exclude:
+        description: "Optional path prefix to exclude"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  pricing-copy-lint:
+    name: Pricing and copy drift lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout revkit pricing-copy-lint tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: revealui-studio/revkit
+          ref: test
+          path: .revkit-pricing-lint
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.30.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+
+      - name: Install revkit tooling dependencies
+        working-directory: .revkit-pricing-lint
+        run: pnpm install --frozen-lockfile
+
+      - name: Run pricing-copy-lint
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          FACTS_PATH: ${{ inputs.facts_path }}
+          FULL_TREE: ${{ inputs.full_tree }}
+          EXCLUDE_PREFIX: ${{ inputs.exclude }}
+        run: |
+          ARGS=(--root . --exclude .revkit-pricing-lint --format table --summary-file "$GITHUB_STEP_SUMMARY")
+          if [ "$FULL_TREE" != "true" ] && [ "${{ github.event_name }}" = "pull_request" ]; then
+            ARGS+=(--base "origin/$BASE_REF")
+          fi
+          if [ -n "$FACTS_PATH" ]; then
+            ARGS+=(--facts "$FACTS_PATH")
+          fi
+          if [ -n "$EXCLUDE_PREFIX" ]; then
+            ARGS+=(--exclude "$EXCLUDE_PREFIX")
+          fi
+          node .revkit-pricing-lint/scripts/pricing-copy-lint/check.ts "${ARGS[@]}"

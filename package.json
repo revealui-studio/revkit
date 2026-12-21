@@ -25,6 +25,8 @@
     "typecheck": "tsc --noEmit",
     "env:generate": "node scripts/version-matrix/generate-env.ts --write",
     "env:check": "node scripts/version-matrix/generate-env.ts --check",
-    "deterministic:check": "node scripts/deterministic-checks/check.ts"
+    "deterministic:check": "node scripts/deterministic-checks/check.ts",
+    "pricing:check": "node scripts/pricing-copy-lint/check.ts",
+    "facts:check": "node scripts/pricing-copy-lint/check.ts --facts"
   }
 }

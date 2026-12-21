@@ -605,3 +605,8 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/deterministic-checks/check.ts --root . --base "origin/$BASE_REF" --format table --summary-file "$GITHUB_STEP_SUMMARY" --exclude scripts/deterministic-checks/test --exclude scripts/version-matrix/test
+      - name: Run pricing-copy-lint on added lines (PRs)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/pricing-copy-lint/check.ts --root . --base "origin/$BASE_REF" --format table --summary-file "$GITHUB_STEP_SUMMARY" --exclude scripts/pricing-copy-lint/test
