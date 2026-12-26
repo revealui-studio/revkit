@@ -34,8 +34,8 @@
 # \xHH or doubled backslashes, a leading "::" is neutralised) and
 # length-capped, so a name cannot forge a log line or a workflow command.
 #
-# In LEAK_SCAN_TREE_UNTRUSTED=1 mode a grep failure (for example an
-# invalid pattern regex) exits 2 instead of being read as "no hits".
+# A grep failure (for example an invalid pattern regex or an unreadable
+# file) exits 2 in every mode instead of being read as "no hits".
 #
 # Uses POSIX grep -rE so it runs anywhere (CI, pre-push, bare shells).
 # Safe to rerun; read-only.
@@ -50,7 +50,7 @@ SCAN_PATHS=("$@")
 # "no matches" and the script would otherwise exit 0 on a typo'd path,
 # silently skipping the requested scan (Codex P2 finding on revcon#9).
 for _path in "${SCAN_PATHS[@]}"; do
-  if [[ ! -e "$_path" ]]; then
+  if [[ ! -e "$_path" && ! -L "$_path" ]]; then
     echo "[leak-check] error: scan path not found: $_path" >&2
     exit 2
   fi
@@ -176,6 +176,14 @@ PATTERNS=(
   "abs-home-path|(^|file://|[^[:alnum:]_}/)])/home/[A-Za-z0-9_][A-Za-z0-9_.-]*|absolute user home path (/home/<username>/...)"
   "abs-windows-user|[Cc]:[\\\\/]Users[\\\\/][A-Za-z0-9_-]+|absolute Windows user path (C:\\\\Users\\\\<name>)"
   "abs-wsl-windows-user|/mnt/[a-z]/Users/[A-Za-z0-9_-]+|WSL mount of a Windows user path (/mnt/c/Users/<name>)"
+  "abs-macos-user|(^|file://|[^[:alnum:]_}/)])/Users/[A-Za-z0-9_][A-Za-z0-9_.-]*|absolute macOS user path (/Users/<username>/...)"
+  "abs-windows-user-other|[ABD-Zabd-z]:[\\\\/]Users[\\\\/][A-Za-z0-9_-]+|absolute Windows user path on a drive other than C:"
+  "pem-private-key|-----BEGIN ([A-Z0-9]+ )*PRIV""ATE KEY-----|PEM private key header"
+  "postgres-credentials|postgres(ql)?://[^[:space:]/:@$]+:[^[:space:]/@$]+@|database URL with embedded credentials"
+  "github-token-ghp|ghp_[A-Za-z0-9]{20,}|GitHub personal access token"
+  "github-token-pat|github_pat_[A-Za-z0-9_]{20,}|GitHub fine-grained personal access token"
+  "napi-token|napi_[A-Za-z0-9]{16,}|structured API token with the napi_ prefix"
+  "stripe-live-secret|sk_live_[A-Za-z0-9]{16,}|live secret key token"
   "private-jv-repo|[~/][A-Za-z][A-Za-z0-9._-]*/\\.jv|private planning checkout under a named fleet directory"
   # private-jv-name (the exact GitHub repo identifier) is not committed.
   # CI loads it from PRIVATE_LEAK_PATTERNS. See the loader below.
@@ -378,7 +386,7 @@ fi
 skip_untracked_ignored() {
   local path="$1"
   [[ "$git_filter_ready" -eq 1 ]] || return 1
-  git -C "$REPO_ROOT" check-ignore -q -- "$path" || return 1
+  git -C "$REPO_ROOT" check-ignore -q -- "$path" 2>/dev/null || return 1
   if git -C "$REPO_ROOT" ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
     return 1
   fi
@@ -387,17 +395,119 @@ skip_untracked_ignored() {
 
 leak_refuse_control_paths
 
+
+# Discover symlinks and UTF-16 text files once. grep -r does not follow
+# symlinks that are not command-line arguments, and grep -I skips UTF-16
+# because those files contain NUL bytes. Both lists honor EXCLUDE_DIRS and
+# EXCLUDE_FILES. .leakignore and gitignore skips happen later, per hit.
+leak_path_excluded_file() {
+  local base="${1##*/}" pat
+  for pat in "${EXCLUDE_FILES[@]}"; do
+    # shellcheck disable=SC2053
+    if [[ "$base" == $pat ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+leak_find_print0() {
+  local -a prune=()
+  local d
+  for d in "${EXCLUDE_DIRS[@]}"; do
+    [[ ${#prune[@]} -gt 0 ]] && prune+=( -o )
+    prune+=( -name "$d" )
+  done
+  if [[ ${#prune[@]} -gt 0 ]]; then
+    find "${SCAN_PATHS[@]}" \( -type d \( "${prune[@]}" \) -prune \) -o -print0
+  else
+    find "${SCAN_PATHS[@]}" -print0
+  fi
+}
+
+symlink_paths=()
+utf16_paths=()
+utf16_decoded=()
+utf16_tmp=""
+
+collect_extra_scan_targets() {
+  local p sig kind decoded
+  local find_out find_rc
+  find_out="$(mktemp "${TMPDIR:-/tmp}/leak-find.XXXXXX")" || {
+    echo "[leak-check] error: cannot create a temporary file" >&2
+    exit 2
+  }
+  leak_find_print0 >"$find_out" 2>/dev/null
+  find_rc=$?
+  if (( find_rc != 0 )); then
+    rm -f "$find_out"
+    echo "[leak-check] error: file discovery failed (find exit $find_rc); refusing to report a clean result." >&2
+    exit 2
+  fi
+  while IFS= read -r -d '' p; do
+    if leak_path_excluded_file "$p"; then
+      continue
+    fi
+    if [[ -L "$p" ]]; then
+      symlink_paths+=("$p")
+      continue
+    fi
+    [[ -f "$p" ]] || continue
+    if ! command -v od >/dev/null 2>&1 || ! command -v head >/dev/null 2>&1; then
+      rm -f "$find_out"
+      echo "[leak-check] error: od or head is unavailable; cannot inspect files for UTF-16." >&2
+      exit 2
+    fi
+    sig="$(head -c 2 -- "$p" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
+    kind=""
+    if [[ "$sig" == "fffe" ]]; then
+      kind="UTF-16LE"
+    elif [[ "$sig" == "feff" ]]; then
+      kind="UTF-16BE"
+    else
+      continue
+    fi
+    if ! command -v iconv >/dev/null 2>&1; then
+      rm -f "$find_out"
+      echo "[leak-check] error: UTF-16 file found and iconv is unavailable; refusing to report a clean result." >&2
+      exit 2
+    fi
+    if [[ -z "$utf16_tmp" ]]; then
+      utf16_tmp="$(mktemp -d "${TMPDIR:-/tmp}/leak-utf16.XXXXXX")" || {
+        rm -f "$find_out"
+        echo "[leak-check] error: cannot create a temporary directory" >&2
+        exit 2
+      }
+    fi
+    decoded="$(mktemp "$utf16_tmp/decoded.XXXXXX")" || {
+      rm -f "$find_out"
+      echo "[leak-check] error: cannot create a temporary file" >&2
+      exit 2
+    }
+    if ! iconv -f "$kind" -t UTF-8 -- "$p" >"$decoded" 2>/dev/null; then
+      rm -f "$find_out"
+      echo "[leak-check] error: UTF-16 conversion failed; refusing to report a clean result." >&2
+      exit 2
+    fi
+    utf16_paths+=("$p")
+    utf16_decoded+=("$decoded")
+  done <"$find_out"
+  rm -f "$find_out"
+}
+
 grep_out="$(mktemp "${TMPDIR:-/tmp}/leak-grep.XXXXXX")" || {
   echo "[leak-check] error: cannot create a temporary file" >&2
   exit 2
 }
-trap 'rm -f "$grep_out"' EXIT
+trap 'rm -f "$grep_out" "${grep_out}.match"; [[ -n "${utf16_tmp:-}" ]] && rm -rf "$utf16_tmp"' EXIT
 
 violations=0
 json_entries=()
 declare -A SECRET_PATHS_SEEN=()
 secret_path_list=()
 public_hit_count=0
+
+collect_extra_scan_targets
 
 for entry in "${PATTERNS[@]}"; do
   # Parse tag|regex|reason. The regex field may itself contain `|`
@@ -412,15 +522,34 @@ for entry in "${PATTERNS[@]}"; do
   # grep -rEInHZ: recursive, extended-regex, skip binary, show line numbers,
   # print the file name, NUL after it. Each record is "<file>\0<line>:<content>\n",
   # so a colon or any other byte in a file name cannot shift the fields.
-  grep -rEInHZ "${grep_excludes[@]}" -- "$regex" "${SCAN_PATHS[@]}" >"$grep_out" 2>/dev/null
-  grep_rc=$?
-  if (( grep_rc > 1 )) && [[ "$scan_tree_untrusted" -eq 1 ]]; then
+  # Dangling symlink arguments make grep exit 2 even when the regex is
+  # valid. Leave those arguments out of the main grep pass and scan their
+  # targets later with readlink. Any grep exit > 1 on this pass is an error.
+  grep_paths=()
+  for _sp in "${SCAN_PATHS[@]}"; do
+    if [[ -L "$_sp" && ! -e "$_sp" ]]; then
+      continue
+    fi
+    grep_paths+=("$_sp")
+  done
+  if [[ ${#grep_paths[@]} -eq 0 ]]; then
+    : >"$grep_out"
+    grep_rc=0
+  else
+    grep -rEInHZ "${grep_excludes[@]}" -- "$regex" "${grep_paths[@]}" >"$grep_out" 2>/dev/null
+    grep_rc=$?
+  fi
+  if (( grep_rc > 1 )); then
     echo "[leak-check] error: pattern scan failed (grep exit $grep_rc); refusing to report a clean result." >&2
     exit 2
   fi
+process_grep_records() {
   while IFS= read -r -d '' file && IFS= read -r rest_; do
     line="${rest_%%:*}"
     content="${rest_#*:}"
+    if [[ -n "${HIT_PATH_OVERRIDE:-}" ]]; then
+      file="$HIT_PATH_OVERRIDE"
+    fi
 
     # Resolve relative path for .leakignore matching. Normalize both the
     # absolute-prefix form (default no-arg invocation, grep reports
@@ -510,6 +639,50 @@ for entry in "${PATTERNS[@]}"; do
     fi
     violations=$((violations+1))
   done <"$grep_out"
+}
+
+  process_grep_records
+
+  # Symlink targets are not read by grep -r. Match the target string.
+  if [[ ${#symlink_paths[@]} -gt 0 ]]; then
+    for link_path in "${symlink_paths[@]}"; do
+      target="$(readlink -n -- "$link_path" 2>/dev/null || true)"
+      printf '%s\n' "$target" >"$grep_out"
+      : >"${grep_out}.match"
+      grep -EInHZ -a -- "$regex" "$grep_out" >"${grep_out}.match" 2>/dev/null
+      grep_rc=$?
+      if (( grep_rc > 1 )); then
+        echo "[leak-check] error: pattern scan failed (grep exit $grep_rc); refusing to report a clean result." >&2
+        exit 2
+      fi
+      if [[ "$grep_rc" -eq 0 ]]; then
+        # Rebuild records so the attributed path is the symlink, line 1.
+        : >"$grep_out"
+        while IFS= read -r -d '' _tf && IFS= read -r rest_; do
+          printf '%s\0%s\n' "$link_path" "$rest_" >>"$grep_out"
+        done <"${grep_out}.match"
+        HIT_PATH_OVERRIDE="$link_path"
+        process_grep_records
+        HIT_PATH_OVERRIDE=""
+      fi
+      rm -f "${grep_out}.match"
+    done
+  fi
+
+  # UTF-16 files decoded to UTF-8, attributed to the original path.
+  if [[ ${#utf16_paths[@]} -gt 0 ]]; then
+    for (( ui = 0; ui < ${#utf16_paths[@]}; ui++ )); do
+      grep -EInHZ -a -- "$regex" "${utf16_decoded[$ui]}" >"$grep_out" 2>/dev/null
+      grep_rc=$?
+      if (( grep_rc > 1 )); then
+        echo "[leak-check] error: pattern scan failed (grep exit $grep_rc); refusing to report a clean result." >&2
+        exit 2
+      fi
+      HIT_PATH_OVERRIDE="${utf16_paths[$ui]}"
+      process_grep_records
+      HIT_PATH_OVERRIDE=""
+    done
+  fi
 done
 
 if [[ "$LEAK_REPORT" == "paths" && -n "${LEAK_JSON:-}" ]]; then
@@ -518,14 +691,15 @@ if [[ "$LEAK_REPORT" == "paths" && -n "${LEAK_JSON:-}" ]]; then
     if command -v jq >/dev/null 2>&1; then
       secret_json="$(printf '%s\n' "${secret_path_list[@]}" | jq -R . | jq -s -c .)"
     else
-      parts=()
+      secret_json="["
+      sep=""
       for sp in "${secret_path_list[@]}"; do
-        safe_sp="${sp//\\/\\\\}"
-        safe_sp="${safe_sp//\"/\\\"}"
-        parts+=("\"$safe_sp\"")
+        leak_sanitize 400 "$sp"
+        json_escape_plain "$SAFE_OUT"
+        secret_json+="${sep}\"${JSON_OUT}\""
+        sep=","
       done
-      secret_json="[${parts[*]}]"
-      secret_json="${secret_json// /, }"
+      secret_json+="]"
     fi
   else
     secret_json="[]"
