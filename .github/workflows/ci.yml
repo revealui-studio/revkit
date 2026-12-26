@@ -196,6 +196,8 @@ jobs:
           # Owner must set the org secret PRIVATE_LEAK_PATTERNS before merge.
           PRIVATE_LEAK_PATTERNS: ${{ secrets.PRIVATE_LEAK_PATTERNS }}
         run: bash scripts/check-no-private-leaks.sh
+      - name: Test literal-path admission in isolated repositories
+        run: bash scripts/check-no-private-leaks.test.sh
       - name: Fail on tracked binary archives
         run: |
           # Binary archives evade leak scanning (check-no-private-leaks.sh
@@ -610,3 +612,18 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: node scripts/pricing-copy-lint/check.ts --root . --base "origin/$BASE_REF" --format table --summary-file "$GITHUB_STEP_SUMMARY" --exclude scripts/pricing-copy-lint/test
+  test-revcon-contract:
+    name: Native bootstrap / RevCon contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: revealui-studio/revcon
+          ref: 47119b2b6a0661c6e11ab13ac62f108715cb1cf4
+          path: .test-deps/revcon
+          persist-credentials: false
+      - name: Exercise canonical linker in a synthetic fleet
+        run: bash tests/test-revcon-contract.sh --source .test-deps/revcon

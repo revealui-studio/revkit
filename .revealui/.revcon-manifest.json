@@ -18,8 +18,8 @@
       "sha256": "db2e1964f359e0df046788ee7b828168efd8ea27c20384edc99fe5647404a603"
     },
     "content/rules/durable-solutions.md": {
-      "source": ".revealui/content/rules/durable-solutions.md",
-      "sha256": "1d9ab978b70bf67f68b65c4b9e06f1065730d1b212fb51d71c42bffc26de1e63"
+      "source": "harnesses:rules/durable-solutions.md",
+      "sha256": "45b7266fd93af9512960d527c772faefd2124eaadb4a88445e3d1e36c0699554"
     },
     "content/rules/exhaustive.md": {
       "source": ".revealui/content/rules/exhaustive.md",
