@@ -168,3 +168,6 @@ if ! grep -q 'probe-tag' "$SECRET_FIXTURE/hit.txt"; then
 fi
 rm -rf "$SECRET_FIXTURE"
 echo "PRIVATE_LEAK_PATTERNS loader cases passed"
+
+# SEC-111 hardening regressions (symlink targets, UTF-16, baselines, JSON).
+bash "$SOURCE_ROOT/tests/test-leak-scan-hardening.sh"
