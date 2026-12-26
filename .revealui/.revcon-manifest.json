@@ -19,7 +19,7 @@
     },
     "content/rules/durable-solutions.md": {
       "source": "harnesses:rules/durable-solutions.md",
-      "sha256": "ae3d9774bab207e8eb6d95768e989028f9e986f5aa6eac55677eebe6b888cdbb"
+      "sha256": "45b7266fd93af9512960d527c772faefd2124eaadb4a88445e3d1e36c0699554"
     },
     "content/rules/exhaustive.md": {
       "source": ".revealui/content/rules/exhaustive.md",

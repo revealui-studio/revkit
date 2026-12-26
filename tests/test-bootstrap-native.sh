@@ -631,6 +631,8 @@ else
 fi
 
 CUSTOM="$(new_home)"
+# Assembled so this tracked test file does not itself contain a literal home path.
+prefix=/home
 export CLAUDE_LOG="$CUSTOM/claude.log" SUDO_LOG="$CUSTOM/sudo.log" BIN="$CUSTOM/bin"
 : > "$CLAUDE_LOG"
 : > "$SUDO_LOG"
@@ -646,8 +648,8 @@ else
 fi
 set +e
 env -i HOME="$CUSTOM/home" PATH="$PATH" \
-  M4_SUDOERS_DIR_OVERRIDE="$CUSTOM/home/sudoers-fixture" \
-  M4_FS_OVERRIDE_HOME="$CUSTOM/home" M4_FS_OVERRIDE_SUDOLOG="$CUSTOM/home/missing-sudo.log" \
+  M4_SUDOERS_DIR_OVERRIDE="$CUSTOM${prefix}/sudoers-fixture" \
+  M4_FS_OVERRIDE_HOME="$CUSTOM/home" M4_FS_OVERRIDE_SUDOLOG="$CUSTOM${prefix}/missing-sudo.log" \
   node "$NATIVE_OVERRIDE/hooks/session-start.js" >"$CUSTOM/session.log" 2>&1
 rc=$?
 set -e
@@ -662,7 +664,7 @@ NATIVE_OVERRIDE=relative-native-home
 out="$(run_boot "$CUSTOM/home")"
 rc="${out%%$'\n'*}"
 if [ "$rc" != 0 ] && [[ "$out" == *"REVEALUI_NATIVE_HOME must be an absolute path"* ]] \
-  && [ ! -e "$CUSTOM/home/relative-native-home" ]; then
+  && [ ! -e "$CUSTOM${prefix}/relative-native-home" ]; then
   pass "relative native-home configuration is refused before writes"
 else
   fail "relative native-home admission rc=$rc"

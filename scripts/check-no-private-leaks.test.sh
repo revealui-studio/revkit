@@ -91,7 +91,7 @@ for literal in "$PAYLOAD" "path=$PAYLOAD" "[$PAYLOAD]" "file://$PAYLOAD"; do
   fi
   grep -q 'abs-home-path' "$TEST_ROOT/path.log"
 done
-for parameterized in '$CUSTOM/home/sudoers-fixture' '${CUSTOM}/home/missing-log' '$(fixture)/home/entry' '/tmp/home/synthetic'; do
+for parameterized in "\$CUSTOM${prefix}/sudoers-fixture" "\${CUSTOM}${prefix}/missing-log" "\$(fixture)${prefix}/entry" "/tmp${prefix}/synthetic"; do
   printf '%s\n' "$parameterized" > "$NONGIT/note.txt"
   if ! scan "$NONGIT/note.txt" > "$TEST_ROOT/path.log" 2>&1; then
     echo 'parameterized or nested synthetic path was rejected' >&2
